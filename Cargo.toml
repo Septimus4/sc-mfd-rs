@@ -15,16 +15,16 @@ path = "src/main.rs"
 serde_json = { version = "1", features = ["preserve_order"] }
 fontdue = "0.9"
 tiny_http = "0.12"
-png = "0.17"
+png = "0.18"
 flate2 = "1"
-base64 = "0.22"
+base64 = "0.23"
 regex-lite = "0.1"
 log = { version = "0.4", features = ["std"] }
-ureq = { version = "2", default-features = false, features = ["native-tls"] }
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
 native-tls = "0.2"
 
 [dependencies.windows-sys]
-version = "0.59"
+version = "0.61"
 features = [
     "Win32_Foundation",
     "Win32_Security",
