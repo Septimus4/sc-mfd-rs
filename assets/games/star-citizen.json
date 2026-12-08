@@ -2,7 +2,7 @@
   "id": "star-citizen",
   "name": "Star Citizen",
   "about": "Built in. Data from the game's telemetry, its Game.log and the hangar.",
-  "groups": ["Game", "Flight", "Fuel", "Ship", "Systems", "Navigation", "Pilot", "This PC", "This app"],
+  "groups": ["Game", "Flight", "Fuel", "Ship", "Systems", "Weapons", "Navigation", "Pilot", "This PC", "This app"],
   "signals": [
     {"name": "game.running", "title": "Star Citizen is running", "group": "Game", "type": "on/off"},
     {"name": "game.front", "title": "Star Citizen is the window in front", "group": "Game", "type": "on/off"},
@@ -25,6 +25,13 @@
     {"name": "ship.doors_open", "title": "Doors open", "group": "Ship", "type": "on/off"},
     {"name": "ship.doors_locked", "title": "Doors locked", "group": "Ship", "type": "on/off"},
     {"name": "ship.staggered", "title": "Staggered fire on", "group": "Ship", "type": "on/off"},
+    {"name": "weapons.preset", "title": "Fire preset", "group": "Weapons", "type": "text"},
+    {"name": "weapons.count", "title": "Weapons at your seat", "group": "Weapons"},
+    {"name": "weapons.powered", "title": "Weapons with power", "group": "Weapons"},
+    {"name": "weapons.ready", "title": "Weapons ready to fire", "group": "Weapons"},
+    {"name": "weapons.gimbals_locked", "title": "Gimbals locked", "group": "Weapons", "type": "on/off"},
+    {"name": "cm.decoys", "title": "Decoys left", "group": "Weapons"},
+    {"name": "cm.noise", "title": "Noise left", "group": "Weapons"},
     {"name": "ship.quantum", "title": "Quantum travel on", "group": "Ship", "type": "on/off"},
     {"name": "power.*", "title": "Power to a system is on: PWR, THR, WPN, SHLD, COOL, RADR, LIFE, GRAV, EMIT", "group": "Systems", "type": "on/off"},
     {"name": "ifcs.*", "title": "A flight control is on: CPLD, ESP, GSAFE, LIMIT, PROX", "group": "Systems", "type": "on/off"},
@@ -63,7 +70,8 @@
         {"id": "time_to_go", "title": "Time to the waypoint, minutes and seconds", "label": "TT", "value": "mmss(nav.time_to_go)"},
         {"id": "g", "title": "G force, tenths", "label": "G", "value": "round(ship.g * 10)"},
         {"id": "health", "title": "Health, %", "label": "HP", "value": "round(health)"},
-        {"id": "clock", "title": "This PC's clock, hours and minutes", "label": "CL", "value": "time.hhmm"}
+        {"id": "clock", "title": "This PC's clock, hours and minutes", "label": "CL", "value": "time.hhmm"},
+        {"id": "countermeasures", "title": "Decoys and noise left (12-06)", "label": "CM", "value": "pad(cm.decoys ?? 0, 2) + \"-\" + pad(cm.noise ?? 0, 2)"}
       ]
     },
     "options": {
@@ -85,7 +93,9 @@
         {"id": "game", "title": "Star Citizen is running", "text": "GAME", "lit": "game.running"},
         {"id": "front", "title": "Star Citizen is the window in front", "text": "FRNT", "lit": "game.front"},
         {"id": "power:*", "title": "Power: * on", "text": "*", "lit": "power.*"},
-        {"id": "ifcs:*", "title": "Flight control: * on", "text": "*", "lit": "ifcs.*"}
+        {"id": "ifcs:*", "title": "Flight control: * on", "text": "*", "lit": "ifcs.*"},
+        {"id": "gimbals", "title": "Gimbals locked", "text": "GMBL", "lit": "weapons.gimbals_locked"},
+        {"id": "guns_ready", "title": "Every weapon ready to fire", "text": "GUNS", "lit": "weapons.ready == weapons.count"}
       ]
     },
     "comm": {
@@ -98,7 +108,10 @@
         {"id": "quantum_fuel", "title": "Quantum fuel, in 5% steps", "value": "ship.quantum_fuel / 5"},
         {"id": "g", "title": "G force, whole", "value": "abs(ship.g)"},
         {"id": "mfd_page", "title": "MFD 1's page, as a number (MENU is 1)", "value": "app.mfd_page"},
-        {"id": "mfds", "title": "How many MFDs", "value": "app.mfds"}
+        {"id": "mfds", "title": "How many MFDs", "value": "app.mfds"},
+        {"id": "decoys", "title": "Decoys left (20 or more shows 20)", "value": "cm.decoys"},
+        {"id": "noise", "title": "Noise left (20 or more shows 20)", "value": "cm.noise"},
+        {"id": "weapons_ready", "title": "Weapons ready to fire", "value": "weapons.ready"}
       ]
     }
   }

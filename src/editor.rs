@@ -850,7 +850,10 @@ impl Session {
             "copy" => draft,
             "original" => self.first.clone(),
             "usual" => panel::starter(),
-            _ => return panel_err("That isn't a kind of panel", ""),
+            k => match k.strip_prefix("ready:").and_then(panel::ready_made) {
+                Some(p) => p,
+                None => return panel_err("That isn't a kind of panel", ""),
+            },
         };
         let mut ids: Option<Vec<String>> = None;
         let position = data["position"].as_str().map(String::from);
@@ -1146,6 +1149,7 @@ impl Session {
             "presets": panel::presets(), "styles": style_choices, "themes": panel::themes(), "states": states, "colors": colors,
             "original_colors": self.first["colors"], "settings": self.settings,
             "started_with_example": !self.book.store.original_path.exists(), "all_ships": self.all_ships,
+            "ready_made": panel::READY_MADE.iter().map(|(id, name, about, _)| json!([id, name, about])).collect::<Vec<_>>(),
             "widgets": {"kinds": kinds, "areas": areas, "new": new, "parts": parts, "server": pairs(&layout::SERVER_SHOWS),
                         "hangar_times": pairs(&layout::HANGAR_TIMES), "note_colors": pairs(&layout::NOTE_COLORS),
                         "assists": pairs(&layout::ASSISTS), "usual": self.usual, "default": layout::default(),

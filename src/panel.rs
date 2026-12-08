@@ -28,6 +28,59 @@ pub const MENU_OSB: u32 = 18;
 pub const PRESETS_JSON: &str = include_str!("../assets/presets.json");
 pub const EXAMPLE_JSON: &str = include_str!("../assets/example_panel.json");
 
+/// Ready-made panels, one per focus an MFD can have: (id, name, what it's for, the file). SHIP is the example panel.
+pub const READY_MADE: [(&str, &str, &str, &str); 4] = [
+    ("ship", "SHIP", "A bit of everything: power, landing, lights, cautions and the exec hangar", EXAMPLE_JSON),
+    (
+        "flight",
+        "FLIGHT",
+        "Heading, landing, warnings and quantum; gear, VTOL, docking and lights",
+        include_str!("../assets/panels/flight.json"),
+    ),
+    (
+        "systems",
+        "SYSTEMS",
+        "Power and shields: every power group, cautions, fuel and boost",
+        include_str!("../assets/panels/systems.json"),
+    ),
+    (
+        "combat",
+        "COMBAT",
+        "Weapons, gimbals, countermeasures and shields; warnings",
+        include_str!("../assets/panels/combat.json"),
+    ),
+];
+
+/// What an MFD is for, which picks the panels it starts with: (focus, the ready-made panels on switch positions 1, 2
+/// and 3; "" is a blank one). With one MFD, its switch has the three main ones; with several, each has its own first.
+pub const FOCUSES: [(&str, [&str; 3]); 4] = [
+    ("general", ["ship", "flight", "combat"]),
+    ("flight", ["flight", "ship", ""]),
+    ("systems", ["systems", "ship", ""]),
+    ("combat", ["combat", "ship", ""]),
+];
+
+/// A ready-made panel by its id, or None.
+pub fn ready_made(id: &str) -> Option<Json> {
+    let (_, _, _, text) = READY_MADE.iter().find(|r| r.0 == id)?;
+    match serde_json::from_str::<Json>(text).map_err(|e| PanelError::new(e.to_string(), "")).and_then(|v| clean(&v)) {
+        Ok(p) => Some(p),
+        Err(e) => {
+            log::error!("the ready-made {id} panel couldn't be read: {e}");
+            None
+        }
+    }
+}
+
+/// The focus a new MFD gets: n is its number from 0, of count. The first three are the left, centre and right MFD,
+/// as the CarrierAce MFDs are given out.
+pub fn focus_for(n: usize, count: usize) -> &'static str {
+    if count <= 1 {
+        return "general";
+    }
+    ["flight", "systems", "combat"].get(n).copied().unwrap_or("general")
+}
+
 pub fn presets() -> &'static Vec<Json> {
     static P: OnceLock<Vec<Json>> = OnceLock::new();
     P.get_or_init(|| serde_json::from_str::<Vec<Json>>(PRESETS_JSON).unwrap_or_default())
@@ -38,7 +91,7 @@ pub fn preset(id: &str) -> Option<&'static Json> {
 }
 
 /// Status lights: what the app can tell from telemetry, and how the button behaves.
-pub const STATES: [(&str, &str, &[&str]); 14] = [
+pub const STATES: [(&str, &str, &[&str]); 15] = [
     (
         "gear",
         "Landing gear",
@@ -63,6 +116,7 @@ pub const STATES: [(&str, &str, &[&str]); 14] = [
     ("doors_locked", "Doors locked", &["Lit when the doors are locked", "Its words turn amber while they're unlocked"]),
     ("doors_open", "Doors open", &["Lit amber while a door is open"]),
     ("staggered_fire", "Staggered fire", &["Lit when staggered fire is on"]),
+    ("gimbals_locked", "Gimbals locked", &["Lit when the gimbals are locked (fixed weapons)"]),
     ("landed", "Landed", &["Lit when you've landed"]),
 ];
 
@@ -1279,15 +1333,22 @@ impl Store {
         v
     }
 
-    /// The first time, put the panel you started with on position 1, and blank ones on 2 and 3.
+    /// The first time, put the panels for this MFD's focus (config.json's "focus") on positions 1, 2 and 3. A panel
+    /// you started with (older settings) stays on position 1.
     pub fn set_up(&self) -> R<()> {
         if self.switch_path.exists() {
             return Ok(());
         }
-        let first = self.load(FIRST).0.unwrap_or_else(example);
-        for (pid, panel) in
-            [(FIRST, first.clone()), ("panel-2", blank("PANEL 2", &first)), ("panel-3", blank("PANEL 3", &first))]
-        {
+        let focus = util::read_json(&self.folder.join("config.json"))
+            .and_then(|c| c["focus"].as_str().map(String::from))
+            .unwrap_or_default();
+        let picks = FOCUSES.iter().find(|f| f.0 == focus).map(|f| f.1).unwrap_or(FOCUSES[0].1);
+        // a panel made from older settings (original/) or already there stays first; else the focus's own
+        let had = self.file(FIRST)?.exists() || self.original_path.exists();
+        let first =
+            if had { self.load(FIRST).0 } else { None }.or_else(|| ready_made(picks[0])).unwrap_or_else(example);
+        let other = |n: usize| ready_made(picks[n]).unwrap_or_else(|| blank(&format!("PANEL {}", n + 1), &first));
+        for (pid, panel) in [(FIRST, first.clone()), ("panel-2", other(1)), ("panel-3", other(2))] {
             let f = self.file(pid)?;
             if !f.exists() {
                 write(&f, &panel)?;
@@ -1778,6 +1839,36 @@ mod tests {
         let s = starter();
         assert_eq!(s["buttons"]["i16"]["label"], json!("STG"));
         assert_eq!(clean(&e).unwrap(), e);
+    }
+
+    #[test]
+    fn every_focus_has_its_panels() {
+        for (id, name, _, _) in READY_MADE {
+            let p = ready_made(id).unwrap_or_else(|| panic!("{id}"));
+            assert_eq!(p["name"], json!(name));
+            assert_eq!(clean(&p).unwrap(), p, "{id} isn't clean");
+        }
+        for (focus, picks) in FOCUSES {
+            assert!(picks.iter().all(|p| p.is_empty() || READY_MADE.iter().any(|r| r.0 == *p)), "{focus}");
+        }
+        assert_eq!(focus_for(0, 1), "general");
+        assert_eq!(
+            [focus_for(0, 3), focus_for(1, 3), focus_for(2, 3), focus_for(3, 4)],
+            ["flight", "systems", "combat", "general"]
+        );
+    }
+
+    #[test]
+    fn a_new_mfd_starts_with_its_focus() {
+        let dir = std::env::temp_dir().join(format!("scmfd-focus-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        util::write_json(&dir.join("config.json"), &json!({"focus": "combat"})).unwrap();
+        let st = Store::new(&dir);
+        st.set_up().unwrap();
+        let names: Vec<Json> = st.ids().iter().map(|pid| st.load(pid).0.unwrap()["name"].clone()).collect();
+        assert_eq!(names, vec![json!("COMBAT"), json!("SHIP"), json!("PANEL 3")]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

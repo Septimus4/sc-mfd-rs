@@ -1,0 +1,197 @@
+{
+  "format": 1,
+  "name": "COMBAT",
+  "buttons": {
+    "1": {
+      "label": "+",
+      "name": "WEAPONS +",
+      "hold": "WEAPONS MAX",
+      "keys": "f5",
+      "preset": "weapons_up"
+    },
+    "i1": {
+      "label": "WPN",
+      "name": "WEAPONS",
+      "state": "weapons",
+      "confirm": "off",
+      "keys": "p",
+      "preset": "weapons"
+    },
+    "2": {
+      "label": "-",
+      "name": "WEAPONS -",
+      "hold": "WEAPONS MIN",
+      "keys": "lalt+f5",
+      "preset": "weapons_down"
+    },
+    "3": {
+      "label": "GMBL",
+      "name": "GIMBAL MODE",
+      "state": "gimbals_locked",
+      "keys": "",
+      "preset": "gimbals"
+    },
+    "4": {
+      "label": "+",
+      "name": "SHIELDS +",
+      "hold": "SHIELDS MAX",
+      "keys": "f7",
+      "preset": "shields_up"
+    },
+    "i4": {
+      "label": "SHLD",
+      "name": "SHIELDS",
+      "state": "shields",
+      "confirm": "off",
+      "keys": "o",
+      "preset": "shields"
+    },
+    "5": {
+      "label": "-",
+      "name": "SHIELDS -",
+      "hold": "SHIELDS MIN",
+      "keys": "lalt+f7",
+      "preset": "shields_down"
+    },
+    "6": {
+      "label": "DECOY",
+      "name": "LAUNCH DECOY",
+      "keys": "",
+      "preset": "decoy"
+    },
+    "7": {
+      "label": "NOISE",
+      "name": "LAUNCH NOISE",
+      "keys": "",
+      "preset": "noise"
+    },
+    "9": {
+      "label": "STG",
+      "name": "STAGGERED FIRE",
+      "state": "staggered_fire",
+      "keys": "ralt+rctrl+rshift+comma",
+      "preset": "stagger"
+    },
+    "10": {
+      "label": "TRT\n1-3",
+      "name": "REMOTE TURRET",
+      "choices": [
+        "period",
+        "rctrl+period",
+        "ralt+rctrl+period"
+      ],
+      "preset": "turrets"
+    },
+    "12": {
+      "label": "FLT RDY",
+      "name": "FLIGHT READY",
+      "state": "flight_ready",
+      "keys": "ralt+rctrl+rshift+r",
+      "preset": "flight_ready"
+    },
+    "14": {
+      "label": "PWR ALL",
+      "name": "FLIGHT POWER ALL",
+      "state": "power_all",
+      "keys": "u",
+      "preset": "power_all"
+    },
+    "16": {
+      "label": "REPAIR",
+      "name": "REPAIR ALL",
+      "in_game": true,
+      "keys": "",
+      "preset": "repair"
+    },
+    "17": {
+      "label": "EJECT",
+      "name": "EJECT",
+      "confirm": true,
+      "keys": "ralt+y",
+      "preset": "eject"
+    }
+  },
+  "groups": [
+    [
+      "1",
+      "2"
+    ],
+    [
+      "4",
+      "5"
+    ],
+    [
+      "6",
+      "7"
+    ]
+  ],
+  "colors": {
+    "fg": [
+      80,
+      255,
+      100
+    ],
+    "info": [
+      70,
+      205,
+      95
+    ],
+    "dim": [
+      40,
+      150,
+      60
+    ],
+    "warn": [
+      255,
+      200,
+      40
+    ],
+    "missile": [
+      255,
+      130,
+      20
+    ],
+    "alert": [
+      255,
+      70,
+      50
+    ],
+    "prompt": [
+      226,
+      237,
+      226
+    ]
+  },
+  "style": {
+    "plus_minus": "hollow_arrows",
+    "marks": "upright",
+    "black_marks": "12",
+    "groups": "edge_line"
+  },
+  "widgets": {
+    "top": [
+      {
+        "type": "weapons"
+      },
+      {
+        "type": "flight"
+      }
+    ],
+    "middle": [
+      {
+        "type": "countermeasures"
+      },
+      {
+        "type": "warnings"
+      }
+    ],
+    "bottom": [
+      {
+        "type": "power"
+      },
+      {
+        "type": "boost"
+      }
+    ]
+  }
+}

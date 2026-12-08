@@ -52,12 +52,31 @@ What's on its tabs:
 | Keys | what every button on the panel sends, to check against your keybinds in Star Citizen |
 | Widgets, Style, Colors | the ship page's widgets, the fonts, the colours |
 | Groups | which buttons belong together, on each side |
-| MCDU & UFC | the MCDU and the UFC + HUD panel: what they show, their lights, knobs and keybinds |
+| MCDU & UFC | the MCDU and the UFC + HUD panel, drawn as they are now: what they show, their lights, knobs and keybinds |
 | Settings | setup checks (telemetry, keys), screens, power, sounds, start with Windows |
 
 The preview on the left is the real thing: the same drawing code as the MFD. **Show on MFD** puts what you're editing
 on the real screen while you work. Panel changes are saved with **Save**; the MCDU & UFC and Settings tabs save as
 you change them.
+
+On the **MCDU & UFC** tab the preview is the MCDU, the UFC and the HUD panel themselves, showing what's on them right
+now (the MCDU's screen and lamps, the UFC's glass). Click a key to give it a keybind, a window to choose what it shows,
+or a knob to give it a job; keys with a keybind are blue, and the last key you pressed has an orange outline.
+
+### Ready-made panels
+
+The **Panels** tab can add a ready-made panel, set out for one job:
+
+| Panel | For | Buttons | Widgets |
+|---|---|---|---|
+| SHIP | everything, on one MFD | the usual set | the usual set |
+| FLIGHT | flying and landing | flight ready, quantum, ATC, gear, VTOL, doors, lights, docking, eject | heading, flight data, landing (gear and radar altitude), quantum fuel, fuel, warnings |
+| SYSTEMS | power and the ship | power to weapons, shields and engines (three per side), power all, doors, lights | ship, power, fuel, boost, warnings |
+| COMBAT | a fight | weapon and shield power, gimbals, decoy, noise, staggered fire, turrets | weapons (preset and each gun), countermeasures, flight data, power, boost, warnings |
+
+Button 16 is REPAIR on all of them: Star Citizen reads that button itself on every panel. Some keys (QT, DECOY,
+NOISE, GMBL) come without a keybind, as Star Citizen's defaults for them have moved between versions: press the button
+in the editor and record yours.
 
 ## Several MFDs
 
@@ -83,6 +102,19 @@ To pair them differently, run `SC-MFD.exe --list` and set it in that MFD's own `
 "device":  { "role": "R" }                   (or "index": 2, or "path": "\\\\?\\hid#vid_4098&pid_bee2#...")
 "display": { "monitor": "\\\\.\\DISPLAY4" }    (best left at "auto": Windows renumbers screens when they're replugged)
 ```
+
+### What each MFD shows first
+
+A new MFD gets a **focus** that picks its first panels (on the 1/2/3 switch):
+
+| MFDs | Left (MFD 1) | Centre (MFD 2) | Right (MFD 3) |
+|---|---|---|---|
+| one | SHIP, FLIGHT, COMBAT | | |
+| three | FLIGHT, SHIP | SYSTEMS, SHIP | COMBAT, SHIP |
+
+With two, MFD 1 is FLIGHT and MFD 2 SYSTEMS; past three, the others start like a single MFD. The focus is saved as
+`"focus"` (`general`, `flight`, `systems` or `combat`) in that MFD's `config.json` and only used the first time, before
+its panels exist: an MFD you've already set up keeps its panels, and can add the others from the Panels tab.
 
 Not done yet (see [DESIGN.md](DESIGN.md)): a tray menu for MFD 2 and up, Show on MFD for any MFD but the first, and
 the ECAM.
@@ -148,11 +180,13 @@ The WinWing CarrierAce UFC 2 (or the first UFC) with its HUD control panel is fo
 segment display, so it shows short things. Each window is set on the editor's **MCDU & UFC** tab:
 
 - **Scratchpad**: two letters and a number. SP speed, AL altitude, RA radar altitude, VS vertical speed, HD heading,
-  H2 hydrogen, QT quantum fuel, RG range to the waypoint, TT time to go, G, HP health, or CL the PC's clock.
+  H2 hydrogen, QT quantum fuel, RG range to the waypoint, TT time to go, G, HP health, CL the PC's clock, or CM
+  decoys and noise left (12-06).
 - **Five option windows**: four letters each, with the ":" lit while that state is on: GEAR, LITE, DOOR, LOCK, QNTM,
-  LAND, VTOL, BST, WYPT, LAMP, STGR, LINK (telemetry), GAME, FRNT, or any power switch or IFCS mode the game reports.
+  LAND, VTOL, BST, WYPT, LAMP, STGR, GMBL (gimbals locked), GUNS (every powered gun ready), LINK (telemetry), GAME,
+  FRNT, or any power switch or IFCS mode the game reports.
 - **COMM 1 and 2**: a count from 0 to 20: caution or warning lights, hydrogen or quantum fuel (in 5% steps, so 20 is
-  full), G, MFD 1's page, or how many MFDs are connected.
+  full), G, decoys or noise left, guns ready, MFD 1's page, or how many MFDs are connected.
 - **Lights**: the glass backlight, the UFC's key lights and the HUD panel's lights, each 0 to 100%.
 - **Knobs**: the UFC BRT knob sets the glass brightness, as in the jet, and the HUD SYM BRT knob the UFC and HUD
   backlights. BLK LVL, BAL and AOA (the HUD video's black level and balance, and the AOA indexer lights) and the COMM

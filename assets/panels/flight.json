@@ -1,0 +1,186 @@
+{
+  "format": 1,
+  "name": "FLIGHT",
+  "buttons": {
+    "1": {
+      "label": "FLT RDY",
+      "name": "FLIGHT READY",
+      "state": "flight_ready",
+      "keys": "ralt+rctrl+rshift+r",
+      "preset": "flight_ready"
+    },
+    "3": {
+      "label": "QT",
+      "name": "QUANTUM",
+      "keys": "",
+      "preset": "quantum"
+    },
+    "5": {
+      "label": "ATC",
+      "name": "ATC REQUEST",
+      "keys": "lalt+n",
+      "preset": "atc"
+    },
+    "6": {
+      "label": "GEAR",
+      "name": "LANDING GEAR",
+      "state": "gear",
+      "hold": "AUTO LAND",
+      "hold_alone": true,
+      "keys": "n",
+      "preset": "gear"
+    },
+    "7": {
+      "label": "VTOL",
+      "name": "VTOL",
+      "state": "vtol",
+      "keys": "k",
+      "preset": "vtol"
+    },
+    "8": {
+      "label": "XFRM",
+      "name": "SHIP TRANSFORM",
+      "state": "transform",
+      "keys": "lalt+k",
+      "preset": "transform"
+    },
+    "9": {
+      "label": "ACCEPT",
+      "name": "ACCEPT",
+      "on_foot": true,
+      "keys": "lbracket",
+      "preset": "accept"
+    },
+    "10": {
+      "label": "DOCK",
+      "name": "DOCKING",
+      "keys": "ralt+n",
+      "preset": "dock"
+    },
+    "11": {
+      "label": "HDLT",
+      "name": "HEADLIGHTS",
+      "state": "lights",
+      "keys": "l",
+      "preset": "headlights"
+    },
+    "12": {
+      "label": "LAMP",
+      "name": "LIGHT AMP",
+      "state": "light_amp",
+      "keys": "ralt+l",
+      "preset": "light_amp"
+    },
+    "14": {
+      "label": "DOORS",
+      "name": "DOORS",
+      "state": "doors_open",
+      "keys": "ralt+rshift+semicolon",
+      "preset": "doors"
+    },
+    "15": {
+      "label": "PORT\nLOCK",
+      "name": "PORT LOCK",
+      "state": "doors_locked",
+      "keys": "ralt+k",
+      "preset": "port_lock"
+    },
+    "16": {
+      "label": "REPAIR",
+      "name": "REPAIR ALL",
+      "in_game": true,
+      "keys": "",
+      "preset": "repair"
+    },
+    "17": {
+      "label": "EJECT",
+      "name": "EJECT",
+      "confirm": true,
+      "keys": "ralt+y",
+      "preset": "eject"
+    }
+  },
+  "groups": [
+    [
+      "6",
+      "7"
+    ],
+    [
+      "11",
+      "12"
+    ],
+    [
+      "14",
+      "15"
+    ]
+  ],
+  "colors": {
+    "fg": [
+      80,
+      255,
+      100
+    ],
+    "info": [
+      70,
+      205,
+      95
+    ],
+    "dim": [
+      40,
+      150,
+      60
+    ],
+    "warn": [
+      255,
+      200,
+      40
+    ],
+    "missile": [
+      255,
+      130,
+      20
+    ],
+    "alert": [
+      255,
+      70,
+      50
+    ],
+    "prompt": [
+      226,
+      237,
+      226
+    ]
+  },
+  "style": {
+    "plus_minus": "hollow_arrows",
+    "marks": "upright",
+    "black_marks": "12",
+    "groups": "edge_line"
+  },
+  "widgets": {
+    "top": [
+      {
+        "type": "heading"
+      },
+      {
+        "type": "flight"
+      }
+    ],
+    "middle": [
+      {
+        "type": "landing"
+      },
+      {
+        "type": "warnings"
+      }
+    ],
+    "bottom": [
+      {
+        "type": "quantum"
+      },
+      {
+        "type": "fuel"
+      }
+    ]
+  }
+}

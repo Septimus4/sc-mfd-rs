@@ -156,6 +156,26 @@ fn give_roles(setups: &mut [(usize, panel::Store, Json)]) {
     }
 }
 
+/// Before an MFD's panels are first set up, say in its config.json what it's for, which picks the panels it starts
+/// with: one MFD has a bit of everything; with several, the left one is for flying, the centre one for power and
+/// shields, the right one for combat. An MFD that's already set up, or has a focus, is left as it is.
+fn give_focus(store: &panel::Store, n: usize, count: usize) {
+    if store.switch_path.exists() {
+        return;
+    }
+    let path = store.folder.join("config.json");
+    let mut user = util::read_json(&path).filter(|v| v.is_object()).unwrap_or_else(util::obj);
+    if user["focus"].is_string() {
+        return;
+    }
+    let focus = panel::focus_for(n, count);
+    user["focus"] = Json::String(focus.into());
+    match util::write_json(&path, &user) {
+        Ok(()) => log::info!("MFD {} starts with the {focus} panels (saved in its config.json)", n + 1),
+        Err(e) => log::warn!("MFD {} starts with the {focus} panels, but that couldn't be saved: {e}", n + 1),
+    }
+}
+
 /// How many MFDs to run: --mfds, else "mfds": {"count": N} in my-setup/config.json, else 1.
 fn mfd_count(args: &Args) -> usize {
     if let Some(n) = args.mfds {
@@ -341,7 +361,11 @@ fn run_app(args: Args) -> i32 {
     if fullscreen {
         let _ = std::fs::write(pid_path(), std::process::id().to_string());
     }
+    let count = if snapshot.is_some() { 1 } else { mfd_count(&args) };
     let store = panel::Store::default_store();
+    if snapshot.is_none() {
+        give_focus(&store, 0, count);
+    }
     let cfg = match panel::load_settings(&store, snapshot.is_none()) {
         Ok(c) => c,
         Err(e) => {
@@ -352,7 +376,6 @@ fn run_app(args: Args) -> i32 {
             return 1;
         }
     };
-    let count = if snapshot.is_some() { 1 } else { mfd_count(&args) };
     if count > 1 {
         log::info!("running {count} MFDs");
     }
@@ -379,6 +402,7 @@ fn run_app(args: Args) -> i32 {
                 continue;
             }
             let store = panel::Store::new(&folder);
+            give_focus(&store, n, count);
             match panel::load_settings(&store, true) {
                 Ok(cfg) => setups.push((n, store, cfg)),
                 Err(e) => log::error!("couldn't read MFD {}'s settings, so it's left out: {e}", n + 1),

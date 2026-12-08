@@ -1,0 +1,223 @@
+{
+  "format": 1,
+  "name": "SYSTEMS",
+  "buttons": {
+    "1": {
+      "label": "+",
+      "name": "WEAPONS +",
+      "hold": "WEAPONS MAX",
+      "keys": "f5",
+      "preset": "weapons_up"
+    },
+    "i1": {
+      "label": "WPN",
+      "name": "WEAPONS",
+      "state": "weapons",
+      "confirm": "off",
+      "keys": "p",
+      "preset": "weapons"
+    },
+    "2": {
+      "label": "-",
+      "name": "WEAPONS -",
+      "hold": "WEAPONS MIN",
+      "keys": "lalt+f5",
+      "preset": "weapons_down"
+    },
+    "i2": {
+      "label": "+",
+      "name": "THRUSTERS +",
+      "hold": "THRUSTERS MAX",
+      "keys": "f6",
+      "preset": "thrusters_up"
+    },
+    "3": {
+      "label": "THR",
+      "name": "THRUSTERS",
+      "state": "engines",
+      "confirm": "off",
+      "keys": "i",
+      "preset": "thrusters"
+    },
+    "i3": {
+      "label": "-",
+      "name": "THRUSTERS -",
+      "hold": "THRUSTERS MIN",
+      "keys": "lalt+f6",
+      "preset": "thrusters_down"
+    },
+    "4": {
+      "label": "+",
+      "name": "SHIELDS +",
+      "hold": "SHIELDS MAX",
+      "keys": "f7",
+      "preset": "shields_up"
+    },
+    "i4": {
+      "label": "SHLD",
+      "name": "SHIELDS",
+      "state": "shields",
+      "confirm": "off",
+      "keys": "o",
+      "preset": "shields"
+    },
+    "5": {
+      "label": "-",
+      "name": "SHIELDS -",
+      "hold": "SHIELDS MIN",
+      "keys": "lalt+f7",
+      "preset": "shields_down"
+    },
+    "6": {
+      "label": "FLT RDY",
+      "name": "FLIGHT READY",
+      "state": "flight_ready",
+      "keys": "ralt+rctrl+rshift+r",
+      "preset": "flight_ready"
+    },
+    "7": {
+      "label": "PWR ALL",
+      "name": "FLIGHT POWER ALL",
+      "state": "power_all",
+      "keys": "u",
+      "preset": "power_all"
+    },
+    "9": {
+      "label": "ACCEPT",
+      "name": "ACCEPT",
+      "on_foot": true,
+      "keys": "lbracket",
+      "preset": "accept"
+    },
+    "11": {
+      "label": "DOORS",
+      "name": "DOORS",
+      "state": "doors_open",
+      "keys": "ralt+rshift+semicolon",
+      "preset": "doors"
+    },
+    "12": {
+      "label": "PORT\nLOCK",
+      "name": "PORT LOCK",
+      "state": "doors_locked",
+      "keys": "ralt+k",
+      "preset": "port_lock"
+    },
+    "14": {
+      "label": "HDLT",
+      "name": "HEADLIGHTS",
+      "state": "lights",
+      "keys": "l",
+      "preset": "headlights"
+    },
+    "15": {
+      "label": "LAMP",
+      "name": "LIGHT AMP",
+      "state": "light_amp",
+      "keys": "ralt+l",
+      "preset": "light_amp"
+    },
+    "16": {
+      "label": "REPAIR",
+      "name": "REPAIR ALL",
+      "in_game": true,
+      "keys": "",
+      "preset": "repair"
+    },
+    "17": {
+      "label": "EJECT",
+      "name": "EJECT",
+      "confirm": true,
+      "keys": "ralt+y",
+      "preset": "eject"
+    }
+  },
+  "groups": [
+    [
+      "1",
+      "2"
+    ],
+    [
+      "i2",
+      "i3"
+    ],
+    [
+      "4",
+      "5"
+    ],
+    [
+      "11",
+      "12"
+    ],
+    [
+      "14",
+      "15"
+    ]
+  ],
+  "colors": {
+    "fg": [
+      80,
+      255,
+      100
+    ],
+    "info": [
+      70,
+      205,
+      95
+    ],
+    "dim": [
+      40,
+      150,
+      60
+    ],
+    "warn": [
+      255,
+      200,
+      40
+    ],
+    "missile": [
+      255,
+      130,
+      20
+    ],
+    "alert": [
+      255,
+      70,
+      50
+    ],
+    "prompt": [
+      226,
+      237,
+      226
+    ]
+  },
+  "style": {
+    "plus_minus": "hollow_arrows",
+    "marks": "upright",
+    "black_marks": "12",
+    "groups": "edge_line"
+  },
+  "widgets": {
+    "top": [
+      {
+        "type": "ship"
+      },
+      {
+        "type": "power"
+      }
+    ],
+    "middle": [
+      {
+        "type": "warnings"
+      }
+    ],
+    "bottom": [
+      {
+        "type": "fuel"
+      },
+      {
+        "type": "boost"
+      }
+    ]
+  }
+}

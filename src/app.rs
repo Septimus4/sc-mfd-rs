@@ -3127,6 +3127,53 @@ mod bench {
         app.shutdown();
     }
 
+    /// Each ready-made panel's widgets fit, and each one draws something with a ship to show.
+    #[test]
+    fn ready_made_panels_draw() {
+        let args = Args { snapshot: Some("test".into()), ..Default::default() };
+        let mut app =
+            App::new(args, config::with_defaults(&json!({})), Some(Box::new(crate::keys::Recorder::default())), None);
+        app.start();
+        app.c.tel = Box::new(crate::preview::MadeUpShip::new());
+        app.goto(PageId::Ship, false);
+        let lit_with = |app: &mut App, panel: &Json| {
+            app.use_panel(panel);
+            app.update(0.1);
+            app.render();
+            app.panel.px.iter().filter(|p| **p & 0xffffff != 0).count()
+        };
+        for (id, _, _, _) in crate::panel::READY_MADE {
+            let panel = crate::panel::ready_made(id).unwrap_or_else(|| panic!("{id} can't be read"));
+            for area in crate::layout::AREA_NAMES {
+                let items = crate::layout::area_items(&panel["widgets"], area);
+                assert!(crate::layout::arrange(area, &items).is_ok(), "{id}: its {area} widgets don't fit");
+            }
+            // each widget drawn from the ship's data, alone on the panel, shows something (Game.log, the hangar and
+            // the server aren't there in a test, and the warnings are empty while all is well)
+            let mut empty = panel.clone();
+            empty["widgets"] = json!({"top": [], "middle": [], "bottom": []});
+            let none = lit_with(&mut app, &empty);
+            for area in crate::layout::AREA_NAMES {
+                for item in crate::layout::area_items(&panel["widgets"], area) {
+                    if ["place", "status", "hangar", "server", "warnings"]
+                        .contains(&item["type"].as_str().unwrap_or(""))
+                    {
+                        continue;
+                    }
+                    let mut alone = empty.clone();
+                    alone["widgets"][area] = json!([item]);
+                    let lit = lit_with(&mut app, &alone);
+                    assert!(
+                        lit > none + 200,
+                        "{id}: the {} widget drew nothing ({lit} vs {none} pixels)",
+                        item["type"]
+                    );
+                }
+            }
+        }
+        app.shutdown();
+    }
+
     /// cargo test --release frame_time -- --ignored --nocapture
     #[test]
     #[ignore]

@@ -69,7 +69,7 @@ macro_rules! kind {
     };
 }
 
-pub const KINDS: [Kind; 16] = [
+pub const KINDS: [Kind; 20] = [
     kind!("ship", "Ship name", "The ship you're flying", "Ship", 0.044, 0.50),
     Kind {
         name: "warnings",
@@ -90,6 +90,24 @@ pub const KINDS: [Kind; 16] = [
     kind!("heading", "Heading", "Your heading on a moving scale", "Ship", 0.096, 0.56),
     kind!("fuel", "Hydrogen", "Hydrogen fuel", "Ship", 0.046, 0.60),
     kind!("boost", "Boost", "Boost left", "Ship", 0.046, 0.60),
+    kind!("quantum", "Quantum", "Quantum fuel, the quantum drive's light, and JUMP during travel", "Ship", 0.090, 0.60),
+    kind!("landing", "Landing", "Gear, VTOL and LANDED, then radar altitude and vertical speed", "Ship", 0.090, 0.62),
+    kind!(
+        "weapons",
+        "Weapons",
+        "The fire preset, how many weapons are ready, gimbals and staggered fire",
+        "Combat",
+        0.090,
+        0.66
+    ),
+    kind!(
+        "countermeasures",
+        "Countermeasures",
+        "Decoys and noise left: amber when few, red when none",
+        "Combat",
+        0.046,
+        0.62
+    ),
     kind!("place", "Location", "Who's in charge here, and LANDED", "Place", 0.042, 0.60, space 0.004),
     kind!("status", "Zone and air", "Armistice, monitored space, air and temperature", "Place", 0.050, 0.68, space 0.0146),
     kind!("vitals", "Health and oxygen", "Works on foot too", "You", 0.092, 0.60),

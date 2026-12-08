@@ -120,6 +120,22 @@ impl Screen {
             .join("\n")
     }
 
+    /// The screen for the editor's picture of the MCDU: one [text, colors, small] per row. colors has a letter per cell
+    /// (the Color's index in "kawcgmrybex"), small a 1 per cell in the small font.
+    pub fn for_editor(&self) -> Vec<[String; 3]> {
+        const LETTERS: &[u8] = b"kawcgmrybex";
+        self.cells
+            .chunks(COLS)
+            .map(|row| {
+                [
+                    row.iter().map(|c| c.ch).collect(),
+                    row.iter().map(|c| LETTERS.get(c.fg as usize).copied().unwrap_or(b'w') as char).collect(),
+                    row.iter().map(|c| if c.small { '1' } else { '0' }).collect(),
+                ]
+            })
+            .collect()
+    }
+
     /// Text from a column; whatever runs past the edge is cut.
     pub fn put(&mut self, row: usize, col: usize, text: &str, fg: Color, small: bool) {
         if row >= ROWS {

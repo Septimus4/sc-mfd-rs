@@ -116,6 +116,15 @@ pub fn star_citizen(c: &Core, game_in_front: bool) -> Signals {
     s.flag("ship.doors_open", t.doors_open);
     s.flag("ship.doors_locked", t.doors_locked);
     s.flag("ship.staggered", t.staggered_fire);
+    s.text("weapons.preset", t.weapon_preset.as_deref());
+    if !t.weapons.is_empty() {
+        s.num("weapons.count", Some(t.weapons.len() as f64));
+        s.num("weapons.powered", Some(t.weapons.iter().filter(|w| w.powered).count() as f64));
+        s.num("weapons.ready", Some(t.weapons.iter().filter(|w| w.ready).count() as f64));
+    }
+    s.flag("weapons.gimbals_locked", t.gimbals_locked);
+    s.num("cm.decoys", t.decoys.map(f64::from));
+    s.num("cm.noise", t.noise.map(f64::from));
     s.flag("ship.quantum", Some(t.quantum));
     for (k, on) in &t.power {
         s.flag(&format!("power.{k}"), Some(*on));

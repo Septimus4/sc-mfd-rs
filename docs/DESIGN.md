@@ -277,7 +277,11 @@ Still to do in v0.3:
 
 ### 4.3 Roles
 
-A station can have a **role** that picks good defaults and situation rules for it (v0.3):
+A station can have a **role** that picks good defaults and situation rules for it (v0.3).
+
+Done in v0.2 as the **focus** (see the user guide): `general`, `flight`, `systems` or `combat` in a station's
+`config.json`, given on first start by how many MFDs there are, picks its first ready-made panels. Situation rules
+per role, the Utility role and shield faces are still to do.
 
 | Role | Typical place | Default pages |
 |---|---|---|
@@ -396,10 +400,10 @@ calibration, button-mapping wizard.
 | P | Page / widget | Data | Why players want it |
 |---|---|---|---|
 | 1 | **Shields and hull** | PTU: shield faces, hull | The one thing dogfighters look at most. Faces drawn around a ship outline, DOWN in red. |
-| 1 | **Countermeasures** | weapons.countermeasures | Decoys and noise left, low warning. Every fight. |
-| 1 | **Weapons** | weapons[], preset, gimbals locked | Which guns are powered and ready, preset name, gimbal/fixed. |
-| 1 | **Landing** | gear, radar altitude, VSI, landed, prox assist, ATC | Gear state with transit animation, radar-altitude tape, VSI warning, an ATC button. |
-| 2 | **Quantum** | QDRV caution, quantum fuel, master mode | Fuel, NAV/SCM, spool state, quantum button. |
+| 1 | **Countermeasures** (done) | weapons.countermeasures | Decoys and noise left, low warning. Every fight. |
+| 1 | **Weapons** (done) | weapons[], preset, gimbals locked | Which guns are powered and ready, preset name, gimbal/fixed. |
+| 1 | **Landing** (done, no animation yet) | gear, radar altitude, VSI, landed, prox assist, ATC | Gear state with transit animation, radar-altitude tape, VSI warning, an ATC button. |
+| 2 | **Quantum** (fuel done) | QDRV caution, quantum fuel, master mode | Fuel, NAV/SCM, spool state, quantum button. |
 | 2 | **On foot / EVA** | vitals, locomotion, environment | Oxygen countdown in EVA, temperature, radiation, heart rate. Comes up when you leave the seat. |
 | 2 | **NAV/SCM** button state | PTU master mode | Shows the mode and whether it has spooled. |
 | 3 | **Turret / gunner** | crew role, turret frame | A gunner's MFD that follows the seat. |

@@ -87,6 +87,10 @@ fn draw(spot: &Spot, s: &mut Surface, kind: &str) {
         "heading" => draw_heading(spot, s),
         "fuel" => draw_fuel(spot, s),
         "boost" => draw_boost(spot, s),
+        "quantum" => draw_quantum(spot, s),
+        "landing" => draw_landing(spot, s),
+        "weapons" => draw_weapons(spot, s),
+        "countermeasures" => draw_countermeasures(spot, s),
         "place" => draw_place(spot, s),
         "status" => draw_status(spot, s),
         "vitals" => draw_vitals(spot, s),
@@ -472,6 +476,123 @@ fn draw_boost(spot: &Spot, s: &mut Surface) {
     if spot.in_ship() {
         draw_bar(spot, s, spot.y, "BOOST", spot.tel().boost.and_then(|b| b.1));
     }
+}
+
+// ---- flight and combat ----
+
+/// Quantum fuel, then the quantum drive's caution light beside JUMP (lit during travel).
+fn draw_quantum(spot: &Spot, s: &mut Surface) {
+    if !spot.in_ship() {
+        return;
+    }
+    let tel = spot.tel();
+    draw_bar(spot, s, spot.top + spot.u * 0.023, "QT FUEL", tel.qt);
+    let light = caution_style(tel.annun.get("QTM").map(|s| s.as_str()), "QTM");
+    let it: Row = vec![("QDRV".to_string(), light), ("JUMP".to_string(), if tel.quantum { "on" } else { "nominal" })];
+    word_row(spot.c, s, &it, spot.top + spot.u * 0.068, 20.0, 0.40 * spot.k);
+}
+
+/// Gear, VTOL and LANDED on one row, radar altitude and vertical speed on the next.
+fn draw_landing(spot: &Spot, s: &mut Surface) {
+    if !spot.in_ship() {
+        return;
+    }
+    let tel = spot.tel();
+    let moving = |part: &str| matches!(tel.part(part).map(|s| s.as_str()), Some("DEPLOYING") | Some("RETRACTING"));
+    let part_style = |part: &str| match tel.part(part).map(|s| s.as_str()) {
+        Some("DEPLOYED") => "on",
+        Some("DEPLOYING") | Some("RETRACTING") => "soft_warn",
+        Some(_) => "nominal",
+        None => "off",
+    };
+    let gear = match tel.gear.as_deref() {
+        Some("DEPLOYED") => "GEAR DN",
+        Some("RETRACTED") => "GEAR UP",
+        Some(_) if moving("gear") => "GEAR ...",
+        _ => "GEAR",
+    };
+    let mut top: Row = vec![(gear.to_string(), part_style("gear"))];
+    if tel.vtol.is_some() {
+        top.push(("VTOL".to_string(), part_style("vtol")));
+    }
+    top.push(("LANDED".to_string(), if tel.landed == Some(true) { "on" } else { "nominal" }));
+    word_row(spot.c, s, &top, spot.top + spot.u * 0.024, 20.0, 0.60 * spot.k);
+    let ralt = number(tel.radar_alt, 99999.0).filter(|v| *v >= 0.0);
+    let vsi = number(tel.vsi, 99999.0).map(util::pyround);
+    let sinking = vsi.is_some_and(|v| v <= -10.0) && ralt.is_some_and(|a| a < 50.0);
+    let bottom: Row = vec![
+        (format!("RALT {}", ralt.map(|v| format!("{v:.0}")).unwrap_or_else(|| "--".into())), "plain"),
+        (
+            format!(
+                "V/S {}",
+                match vsi {
+                    None => "--".into(),
+                    Some(v) if v != 0.0 => format!("{:+}", v as i64),
+                    _ => "0".into(),
+                }
+            ),
+            if sinking { "alert" } else { "plain" },
+        ),
+    ];
+    word_row(spot.c, s, &bottom, spot.top + spot.u * 0.068, 22.0, 0.56 * spot.k);
+}
+
+/// The fire preset's name, then how many weapons are ready, the gimbals and staggered fire.
+fn draw_weapons(spot: &Spot, s: &mut Surface) {
+    if !spot.in_ship() {
+        return;
+    }
+    let tel = spot.tel();
+    let preset = tel.weapon_preset.clone().unwrap_or_default().to_uppercase();
+    if !preset.is_empty() {
+        let (text, size) = fitting(spot, &preset, 22.0);
+        spot.p().text(s, &text, (spot.x, spot.top + spot.u * 0.022), size, "info", "center", 0);
+    }
+    let mut it: Row = Vec::new();
+    if !tel.weapons.is_empty() {
+        let ready = tel.weapons.iter().filter(|w| w.ready).count();
+        let style = if ready == tel.weapons.len() {
+            "on"
+        } else if ready == 0 {
+            "alert"
+        } else {
+            "soft_warn"
+        };
+        it.push((format!("READY {ready}/{}", tel.weapons.len()), style));
+    }
+    if let Some(locked) = tel.gimbals_locked {
+        it.push((if locked { "GMBL LOCK" } else { "GMBL" }.to_string(), if locked { "on" } else { "nominal" }));
+    }
+    if let Some(stagger) = tel.staggered_fire {
+        it.push(("STAGGER".to_string(), if stagger { "on" } else { "nominal" }));
+    }
+    if it.is_empty() && preset.is_empty() {
+        spot.p().text(s, "NO WEAPONS DATA", (spot.x, spot.y), 18.0, "dim", "center", 0);
+        return;
+    }
+    word_row(spot.c, s, &it, spot.top + spot.u * 0.066, 20.0, 0.64 * spot.k);
+}
+
+/// How a count of countermeasures looks: fine, few (amber) or none (red).
+fn left_style(n: u32) -> &'static str {
+    match n {
+        0 => "alert",
+        1..=3 => "soft_warn",
+        _ => "plain",
+    }
+}
+
+fn draw_countermeasures(spot: &Spot, s: &mut Surface) {
+    if !spot.in_ship() {
+        return;
+    }
+    let tel = spot.tel();
+    let shown = |name: &str, n: Option<u32>| match n {
+        Some(n) => (format!("{name} {n}"), left_style(n)),
+        None => (format!("{name} --"), "off"),
+    };
+    let it: Row = vec![shown("DECOY", tel.decoys), shown("NOISE", tel.noise)];
+    word_row(spot.c, s, &it, spot.y, 22.0, 0.56 * spot.k);
 }
 
 // ---- you ----

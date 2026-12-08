@@ -21,6 +21,8 @@ pub struct Desk {
     save_at: Option<f64>,
     /// levels a knob set for every MFD, for the loop that runs them to hand out: (job, 0 to 1)
     pub mfd_levels: Vec<(String, f64)>,
+    /// what the MCDU was last given (its screen and lit indicators), for the editor's picture of it
+    mcdu_shown: Option<(mcdu::Screen, Vec<u8>)>,
 }
 
 fn enabled(cfg: &Json) -> bool {
@@ -125,6 +127,7 @@ impl Desk {
             next: 0.0,
             save_at: None,
             mfd_levels: Vec::new(),
+            mcdu_shown: None,
         }
     }
 
@@ -191,8 +194,12 @@ impl Desk {
             self.next = c.t + EVERY_S;
             if let Some((m, ui)) = self.mcdu.as_mut() {
                 let screen = ui.screen(c);
+                let lit = ui.indicators(c);
                 m.show(&screen);
-                m.set_lamps(ui.key_level, ui.screen_level, ui.marker_level, &ui.indicators(c));
+                m.set_lamps(ui.key_level, ui.screen_level, ui.marker_level, &lit);
+                if self.mcdu_shown.as_ref().map(|(s, l)| (s, l)) != Some((&screen, &lit)) {
+                    self.mcdu_shown = Some((screen, lit));
+                }
             }
             if let Some((u, ui)) = self.ufc.as_ref() {
                 u.show(&ui.glass(c, front));
@@ -243,6 +250,8 @@ impl Desk {
                 "page": mc["page"].as_str().unwrap_or("menu"), "showing": format!("{:?}", ui.page).to_lowercase(),
                 "keys": ui.binds().iter().map(|(n, combo)| json!([mcdu::key_name(*n), combo, pretty(combo)])).collect::<Vec<_>>(),
                 "last_key": ui.last_key().map(mcdu::key_name),
+                "screen": self.mcdu_shown.as_ref().map(|(s, _)| s.for_editor()),
+                "lit": self.mcdu_shown.as_ref().map(|(_, lit)| mcdu::INDICATORS.iter().filter(|(_, i)| lit.contains(i)).map(|(n, _)| *n).collect::<Vec<_>>()).unwrap_or_default(),
             }),
             None => json!({"enabled": false}),
         };

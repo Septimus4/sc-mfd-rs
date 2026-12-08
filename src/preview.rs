@@ -29,7 +29,8 @@ const MOVE_S: f64 = 3.0;
 /// let go of a button if the browser never says it was released
 const MAX_DOWN_S: f64 = 10.0;
 const SYSTEMS: [&str; 9] = ["PWR", "THR", "WPN", "SHLD", "COOL", "RADR", "LIFE", "GRAV", "EMIT"];
-const SWITCHES: [&str; 6] = ["lights", "light_amp", "doors_locked", "doors_open", "staggered_fire", "landed"];
+const SWITCHES: [&str; 7] =
+    ["lights", "light_amp", "doors_locked", "doors_open", "staggered_fire", "gimbals_locked", "landed"];
 /// how long the startup and power-down animations last
 const POWER_DOWN_S: f64 = 1.6;
 const SIGNAL_LOST_S: f64 = 5.0;
@@ -121,6 +122,20 @@ impl MadeUpShip {
         d.g = Some((1.2, 3.0));
         d.boost = Some((false, Some(0.8)));
         d.h2 = Some(0.76);
+        d.qt = Some(0.64);
+        d.radar_alt = Some(850.0);
+        d.weapons = (0..4)
+            .map(|_| crate::telemetry::Weapon {
+                name: "LASER REPEATER".into(),
+                powered: true,
+                ready: true,
+                in_preset: true,
+            })
+            .collect();
+        d.weapon_preset = Some("GUNS".into());
+        d.gimbals_locked = Some(false);
+        d.decoys = Some(12);
+        d.noise = Some(6);
         d.health = Some(1.0);
         d.oxygen = Some(0.92);
         self.moving.clear();

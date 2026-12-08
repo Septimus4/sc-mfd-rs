@@ -69,6 +69,15 @@ pub fn name_ship(ships: Option<&ShipList>, name: &str, class_name: &str) -> (Str
 
 pub type Labels = BTreeMap<String, bool>;
 
+/// One of the ship's weapons, as the telemetry reports it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Weapon {
+    pub name: String,
+    pub powered: bool,
+    pub ready: bool,
+    pub in_preset: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ShipData {
     pub source: &'static str,
@@ -94,6 +103,13 @@ pub struct ShipData {
     pub doors_locked: Option<bool>,
     pub doors_open: Option<bool>,
     pub staggered_fire: Option<bool>,
+    /// your seat's weapons (empty when the game doesn't say), the fire preset, and whether gimbals are locked
+    pub weapons: Vec<Weapon>,
+    pub weapon_preset: Option<String>,
+    pub gimbals_locked: Option<bool>,
+    /// countermeasures left: decoys and noise
+    pub decoys: Option<u32>,
+    pub noise: Option<u32>,
     pub quantum: bool,
     pub taken_over: bool,
     pub nav: bool,
@@ -143,6 +159,7 @@ impl ShipData {
             "doors_open" => self.doors_open,
             "landed" => self.landed,
             "staggered_fire" => self.staggered_fire,
+            "gimbals_locked" => self.gimbals_locked,
             _ => None,
         }
     }
@@ -155,6 +172,7 @@ impl ShipData {
             "doors_open" => self.doors_open = v,
             "landed" => self.landed = v,
             "staggered_fire" => self.staggered_fire = v,
+            "gimbals_locked" => self.gimbals_locked = v,
             _ => {}
         }
     }
@@ -278,6 +296,18 @@ impl SimTelemetry {
         d.doors_locked = Some(true);
         d.doors_open = Some(false);
         d.staggered_fire = Some(false);
+        d.weapons = (0..6)
+            .map(|i| Weapon {
+                name: if i < 4 { "LASER REPEATER".into() } else { "MISSILE RACK".into() },
+                powered: true,
+                ready: i < 4 || t.rem_euclid(30.0) > 8.0,
+                in_preset: i < 4,
+            })
+            .collect();
+        d.weapon_preset = Some("GUNS".into());
+        d.gimbals_locked = Some(t.rem_euclid(40.0) > 25.0);
+        d.decoys = Some(12 - ((t / 15.0) as u32 % 13));
+        d.noise = Some(6 - ((t / 30.0) as u32 % 7));
         d.power = POWER.iter().map(|(_, l)| (l.to_string(), true)).collect();
         d.annun = ANNUN.iter().map(|(_, l)| (l.to_string(), "NOMINAL".to_string())).collect();
         d.annun.insert("HIT".into(), if t.rem_euclid(20.0) < 3.0 { "MAJOR_FLASHING" } else { "NOMINAL" }.into());
@@ -288,6 +318,44 @@ impl SimTelemetry {
         d.wp_name = Some("ARC-L1".into());
         d.wp_bearing = Some((318.0 + 25.0 * (t / 23.0).sin()).rem_euclid(360.0));
         d.wp_range = Some(38.0 * (1.0 - t.rem_euclid(240.0) / 240.0) + 0.4);
+    }
+}
+
+/// The weapons frame: settings (staggered fire, gimbals), the fire preset, each weapon, and countermeasures left.
+fn read_weapons(guns: &crate::proto::Msg, d: &mut ShipData) {
+    if guns.has("settings") {
+        let set = guns.msg("settings");
+        d.staggered_fire = Some(set.bool("staggered_fire"));
+        if set.has_field_named("gimbals_locked") {
+            d.gimbals_locked = Some(set.bool("gimbals_locked"));
+        }
+    }
+    if guns.has_field_named("preset_name") {
+        let name = guns.str("preset_name");
+        d.weapon_preset =
+            Some(if name.is_empty() { format!("PRESET {}", guns.f64("preset_index") as u32 + 1) } else { name });
+    }
+    if guns.has_field_named("weapons") {
+        d.weapons = guns
+            .msgs("weapons")
+            .iter()
+            .map(|w| Weapon {
+                name: w.str("name"),
+                powered: w.bool("is_powered"),
+                ready: w.bool("ready_to_fire"),
+                in_preset: w.bool("contained_in_preset"),
+            })
+            .collect();
+    }
+    if guns.has_field_named("countermeasures") {
+        for cm in guns.msgs("countermeasures") {
+            let amount = Some(cm.f64("amount").max(0.0) as u32);
+            match cm.enum_name("type").as_str() {
+                "DECOY" => d.decoys = amount,
+                "NOISE" => d.noise = amount,
+                _ => {}
+            }
+        }
     }
 }
 
@@ -430,9 +498,7 @@ impl Telemetry for LiveTelemetry {
             fresh.eject_seats = e;
             fresh.lights = Some(st.bool("lights_enabled"));
             if let Some(guns) = g.frame("weapons", STALE_S) {
-                if guns.has("settings") {
-                    fresh.staggered_fire = Some(guns.msg("settings").bool("staggered_fire"));
-                }
+                read_weapons(&guns, &mut fresh);
             }
             if st.has("doors") {
                 let doors = st.msg("doors");

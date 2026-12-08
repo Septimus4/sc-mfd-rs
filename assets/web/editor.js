@@ -607,6 +607,7 @@ function draw() {
   shownSent = -1;
   if (mode === "try") showSent();
   showAround();
+  showDeskFaces();
 }
 
 const problemLine = () => el("p", { className: "error", role: "alert", hidden: true, data: { name: "problem" } });
@@ -673,7 +674,8 @@ function fillName(node, { name, unsaved }) {
 const choosePanel = (pid, position = null) => command("/api/select", { open: pid, position });
 
 const newPanels = () => (now.library.length >= info.limits.panels ? []
-  : [["new blank", "New blank panel", "New panel"], ["new copy", `A copy of ${nameOf(id)}`, "New panel"]]);
+  : [["new blank", "New blank panel", "New panel"], ["new copy", `A copy of ${nameOf(id)}`, "New panel"],
+    ...(info.ready_made || []).map(([k, name]) => [`new ready:${k}`, name, "Ready-made panel"])]);
 
 function panelChip(pid, position) {
   const item = panelOf(pid);
@@ -976,7 +978,12 @@ function panelsPane() {
       info.started_with_example ? add("original", "The example panel", "Keys and all, as it comes with this version of the app")
         : add("original", "The panel you started with", "Keys and all"),
       add("usual", "The usual layout", "The same buttons, for you to set the keys")),
-    full && el("p", { className: "hint" }, "That's as many as you can have. Delete one first.")));
+    full && el("p", { className: "hint" }, "That's as many as you can have. Delete one first.")),
+  el("div", { className: "field" }, el("span", { className: "name" }, "Add a ready-made panel"),
+    el("p", { className: "hint" }, "Each has the buttons and widgets for one job. With several MFDs, give each one a job: "
+      + "FLIGHT on the left, SYSTEMS in the middle, COMBAT on the right. Buttons for keys that have changed between "
+      + "versions of the game come without keys: record yours."),
+    el("div", { className: "gallery" }, ...(info.ready_made || []).map(([k, name, about]) => add(`ready:${k}`, name, about)))));
   if (now.deleted.length) {
     parts.push(el("hr"), el("div", { className: "field" }, el("span", { className: "name" }, "Recently deleted"),
       el("ul", { className: "library" }, ...now.deleted.map((d) => {
@@ -2142,6 +2149,7 @@ async function followApp() {
       if (text !== appShown) {
         appShown = text;
         showSetup();
+        showDeskFaces();
         if (mode === "edit" && tab === "settings") draw();
         // not while you're choosing something on the MCDU & UFC tab: it's drawn again once you're done
         // only when its own part has changed: the rest of what the app says changes every second
@@ -2417,7 +2425,7 @@ function deskPane() {
 
   // a keybind list: one row per key, with Record/List to change it and Remove; then a row to add one
   const binds = (panel, rows, keyChoices, keyTitle, last) => {
-    const list = rows.map(([key, combo]) => el("div", { className: "bind" },
+    const list = rows.map(([key, combo]) => el("div", { className: "bind", data: { bind: `${panel}-${key}` } },
       el("strong", {}, keyTitle(key)),
       keysField(`${panel} ${key}`, combo, `${keyTitle(key)} keys`, (c) => deskSet(`${panel}:bind=${key}=${c}`), `desk-${panel}-${key}`),
       el("div", { className: "buttons" }, button("Remove", () => deskSet(`${panel}:bind=${key}=`)))));
@@ -2485,7 +2493,7 @@ function deskPane() {
       if (w.error) rows.push(el("p", { className: "error" }, `Can't be read: ${w.error}.`));
       if (w.unknown.length) rows.push(el("p", { className: "error" }, `${w.unknown.join(", ")}: not in ${d.game.name}'s signals (a typo?). They're listed below.`));
     }
-    return el("div", { className: "ufc-window" }, ...rows);
+    return el("div", { className: "ufc-window", data: { window: w.key } }, ...rows);
   };
   // every signal the game gives, by group, with its value now: names to use in your own bindings
   const shown = (v) => (v === null || v === undefined ? "\u2014" : v === true ? "on" : v === false ? "off"
@@ -2539,6 +2547,209 @@ function deskPane() {
 
   return [head, el("p", { className: "hint" }, "The MFD app runs these panels (MFD 1 does), so these settings are used and saved straight away. "
     + "When the app closes, it clears the MCDU's screen and the UFC's glass, which would otherwise keep showing the last thing sent."), mcdu, ufc];
+}
+
+// ---- the MCDU and the UFC + HUD panel, drawn as they look, beside their settings ----------------------------
+// Built once; showDeskFaces() then follows what the app says: the MCDU's screen and lamps, the UFC's glass, and which
+// keys have a keybind. Clicking a key, a window or a knob goes to its setting on the tab.
+
+/** What each MCDU key does when it has no keybind. */
+const MCDU_USUAL = {
+  MENU: "the menu", INIT: "the SHIP page", PROG: "the FLIGHT page", PERF: "the FLIGHT page", FPLN: "the NAV page",
+  DIR: "the NAV page", RADNAV: "the NAV page", DATA: "the SYSTEMS page", FUELPRED: "the SYSTEMS page",
+  ATCCOMM: "the GAME page", AIRPORT: "the GAME page", UP: "the previous page", DOWN: "the next page",
+  LEFT: "more of the SYSTEMS page", RIGHT: "more of the SYSTEMS page", BRT: "screen brighter", DIM: "screen dimmer",
+  LSK6L: "back to the menu", LSK1L: "a page, on the menu", LSK2L: "a page, on the menu", LSK3L: "a page, on the menu",
+  LSK4L: "a page, on the menu", LSK5L: "a page, on the menu",
+};
+const MCDU_LABEL = {
+  FPLN: "F-PLN", RADNAV: "RAD NAV", FUELPRED: "FUEL PRED", SECFPLN: "SEC F-PLN", ATCCOMM: "ATC COMM", MENU: "MCDU MENU",
+  LEFT: "←", RIGHT: "→", UP: "↑", DOWN: "↓", BLANK1: "", BLANK2: "",
+};
+const MCDU_ROWS_FN = [["DIR", "PROG", "PERF", "INIT", "DATA", "BLANK1", "BRT"],
+  ["FPLN", "RADNAV", "FUELPRED", "SECFPLN", "ATCCOMM", "MENU", "DIM"], ["AIRPORT", "BLANK2"]];
+const MCDU_ARROWS = [["LEFT", "UP"], ["RIGHT", "DOWN"]];
+const MCDU_DIGITS = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"], [".", "0", "+/-"]];
+const MCDU_ALPHA = [["A", "B", "C", "D", "E"], ["F", "G", "H", "I", "J"], ["K", "L", "M", "N", "O"], ["P", "Q", "R", "S", "T"],
+  ["U", "V", "W", "X", "Y"], ["Z", "/", "SP", "OVFY", "CLR"]];
+const MCDU_COLORS = { k: "#000", a: "#ffb347", w: "#f2f2f2", c: "#5fd8ff", g: "#5cf08a", m: "#ff7ef5", r: "#ff5a52",
+  y: "#ffe45c", b: "#c08a4a", e: "#a2a8ae", x: "#cfc68a" };
+
+// The UFC: its buttons by number (ufc_pages::BUTTONS), laid out as on the F/A-18's up-front control.
+const UFC_FUNCTIONS = [[20, "A/P"], [21, "IFF"], [22, "TCN"], [23, "ILS"], [24, "D/L"], [25, "BCN"], [26, "ON/OFF"]];
+// The keypad: number, label, and the small letter above it.
+const UFC_KEYPAD = [[2, "1"], [3, "2", "N"], [4, "3"], [5, "4", "W"], [6, "5"], [7, "6", "E"], [8, "7"], [9, "8", "S"],
+  [10, "9"], [11, "CLR"], [12, "0", "-"], [13, "ENT"]];
+// The HUD control panel: each switch with its positions (button numbers), and the knobs between them.
+const HUD_PARTS = [
+  { title: "REJ", positions: [[65, "NORM"], [66, "REJ 1"], [67, "REJ 2"]] },
+  { knob: "hud_sym_brt", title: "SYM BRT" },
+  { title: "", positions: [[68, "DAY"], [69, "NIGHT"]] },
+  { knob: "hud_black_lvl", title: "BLK LVL" },
+  { title: "VIDEO", positions: [[70, "W/B"], [71, "VID"], [72, "OFF"]] },
+  { knob: "hud_balance", title: "BAL" },
+  { knob: "hud_aoa", title: "AOA" },
+  { title: "ALT", positions: [[73, "BARO"], [74, "RDR"]] },
+  { title: "ATT", positions: [[75, "INS"], [76, "AUTO"], [77, "STBY"]] },
+  { title: "HDG", positions: [[80, "‹"], [79, "•"], [78, "›"]] },
+  { title: "CRS", positions: [[83, "‹"], [82, "•"], [81, "›"]] },
+];
+
+let facesBuilt = false;
+
+/** Briefly mark a setting the faces sent you to. */
+function flash(node) {
+  if (!node) return;
+  node.scrollIntoView({ block: "center", behavior: "smooth" });
+  node.classList.add("flash");
+  setTimeout(() => node.classList.remove("flash"), 1200);
+}
+
+/** Go to a key's keybind on the tab: its row if it has one, else choose it in "Add a keybind for". */
+function deskGoTo(panel, key) {
+  tab = "desk";
+  const bound = (app?.settings?.desk?.[panel]?.keys || []).some(([k]) => String(k) === String(key));
+  if (!bound) deskNew[panel] = String(key);
+  draw();
+  const pane = $("pane");
+  flash(bound ? pane.querySelector(`[data-bind="${CSS.escape(`${panel}-${key}`)}"]`)
+    : pane.querySelector(`[data-name="${CSS.escape(`${panel} new key`)}"]`)?.closest(".field"));
+}
+
+/** Go to one of the tab's settings by its data-name: a UFC window or a knob. */
+function deskGoToField(name) {
+  tab = "desk";
+  draw();
+  const target = $("pane").querySelector(`[data-name="${CSS.escape(name)}"]`);
+  flash(target?.closest(".ufc-window") || target?.closest(".field") || target);
+}
+
+function buildDeskFaces() {
+  const key = (panel, k, label, className = "") => el("button", {
+    type: "button", className: `fkey ${className}`.trim(), data: { panel, key: String(k) },
+    on: { click: () => deskGoTo(panel, k) },
+  }, ...[label].flat());
+  const knob = (id, title) => el("button", {
+    type: "button", className: "fknob", data: { knob: id },
+    on: { click: () => deskGoToField(`ufc_knob_${id}`) },
+  }, el("span", { className: "dial" }), el("span", { className: "knob-name" }, title));
+  const win = (k, cls) => el("button", {
+    type: "button", className: `glass-window ${cls}`, data: { window: k },
+    on: { click: () => deskGoToField(`ufc_${k}`) },
+  }, el("span", { className: "glass-text" }, ""));
+
+  // the MCDU: its screen between two columns of line select keys, its lamps, then the keys below
+  const lsks = (side) => el("div", { className: "lsks" }, ...[1, 2, 3, 4, 5, 6].map((n) => key("mcdu", `LSK${n}${side}`, "", "lsk")));
+  const lamps = (names, cls = "") => el("div", { className: `lamps ${cls}`.trim() }, ...names.map((n) => el("span", { className: "lamp", data: { lamp: n } }, n)));
+  const grid = (rows, cls) => el("div", { className: cls }, ...rows.flat().map((k) => (k.startsWith("BLANK")
+    ? key("mcdu", k, "", "blank") : key("mcdu", k, MCDU_LABEL[k] ?? k))));
+  const mcdu = el("figure", { className: "face mcdu-face", id: "mcdu-face" },
+    el("figcaption", {}, "MCDU"),
+    el("div", { className: "mcdu-lamps" }, lamps(["FM1", "IND", "RDY", "STATUS", "FM2"])),
+    el("div", { className: "mcdu-top" }, lsks("L"),
+      el("div", { className: "mcdu-screen", id: "mcdu-screen", role: "img", ariaLabel: "What the MCDU's screen shows" }), lsks("R")),
+    grid(MCDU_ROWS_FN, "mcdu-fn"),
+    el("div", { className: "mcdu-lower" }, lamps(["FAIL", "FM"], "side"),
+      el("div", { className: "mcdu-left" }, grid(MCDU_ARROWS, "mcdu-arrows"), grid(MCDU_DIGITS, "mcdu-digits")),
+      grid(MCDU_ALPHA, "mcdu-alpha"), lamps(["MCDU", "MENU"], "side")));
+
+  // the UFC, as on the F/A-18: I/P, ADF, volume and COMM 1 down the left; the scratchpad over the keypad, the option
+  // buttons and windows beside them, and the function row under both; BRT, EMCON, volume and COMM 2 down the right
+  const comm = (n, left, push, right) => el("div", { className: "comm" },
+    el("span", { className: "knob-name" }, `COMM ${n}`), win(`comm${n}`, "comm-window"),
+    el("div", { className: "comm-keys" }, key("ufc", push, "PUSH", "push"), key("ufc", left, "‹"), key("ufc", right, "›")));
+  const pad = ([n, t, letter]) => key("ufc", n, letter ? [el("span", { className: "sub" }, letter), t] : t);
+  const ufc = el("figure", { className: "face ufc-face", id: "ufc-face" },
+    el("figcaption", {}, "UFC"),
+    el("div", { className: "ufc-grid" },
+      el("div", { className: "ufc-side" }, key("ufc", 1, "I/P", "ip"),
+        el("div", { className: "adf" }, el("span", { className: "knob-name" }, "ADF"),
+          el("div", { className: "positions" }, key("ufc", 39, "1"), key("ufc", 40, "OFF"), key("ufc", 41, "2"))),
+        knob("comm1_vol", "VOL"), comm(1, 27, 29, 28)),
+      el("div", { className: "ufc-centre" },
+        win("scratchpad", "scratch"),
+        el("div", { className: "ufc-keypad" }, ...UFC_KEYPAD.map(pad)),
+        el("div", { className: "ufc-options" }, ...[1, 2, 3, 4, 5].map((i) => el("div", { className: "ufc-option" },
+          key("ufc", 13 + i, "", "option"), win(`option${i}`, "option-window")))),
+        el("div", { className: "ufc-functions" }, ...UFC_FUNCTIONS.map(([n, t]) => key("ufc", n, t)))),
+      el("div", { className: "ufc-side" }, knob("ufc_brt", "BRT"), key("ufc", 19, "EM CON", "emcon"),
+        knob("comm2_vol", "VOL"), comm(2, 30, 32, 31))));
+  const hud = el("figure", { className: "face hud-face", id: "hud-face" },
+    el("figcaption", {}, "HUD panel"),
+    el("div", { className: "hud-parts" }, ...HUD_PARTS.map((p) => (p.knob ? knob(p.knob, p.title)
+      : el("div", { className: "switch-group" }, el("span", { className: "knob-name" }, p.title || " "),
+        el("div", { className: "positions" }, ...p.positions.map(([n, t]) => key("ufc", n, t))))))));
+  $("desk-space").replaceChildren(
+    el("p", { className: "hint" }, "Your MCDU and UFC as they are now. Click a key to give it a keybind, a window to choose what it shows, or a knob to give it a job."),
+    el("div", { className: "faces" }, mcdu, el("div", { className: "faces-right" }, ufc, hud)));
+  facesBuilt = true;
+}
+
+/** Bring the faces up to date with what the app says. */
+function showDeskFaces() {
+  const on = mode === "edit" && tab === "desk";
+  document.body.classList.toggle("desk-view", on);
+  $("desk-space").hidden = !on;
+  if (!on) return;
+  if (!facesBuilt) buildDeskFaces();
+  const d = app?.settings?.desk;
+  const m = d?.mcdu ?? {}, u = d?.ufc ?? {};
+  const state = (face, used, connected) => {
+    face.classList.toggle("off", !used || !connected);
+    face.dataset.state = !d ? "" : !used ? "Not used" : connected ? "" : "Not connected";
+  };
+  state($("mcdu-face"), m.enabled, m.connected);
+  state($("ufc-face"), u.enabled, u.connected);
+  state($("hud-face"), u.enabled, u.connected);
+  // the screen: each row in runs of one color and size
+  const rows = m.screen || [];
+  $("mcdu-screen").replaceChildren(...Array.from({ length: 14 }, (_, r) => {
+    const [text = "", colors = "", small = ""] = rows[r] || [];
+    const line = el("div", { className: "row" });
+    for (let i = 0; i < 24;) {
+      let j = i + 1;
+      while (j < 24 && colors[j] === colors[i] && small[j] === small[i]) j += 1;
+      const run = el("span", { className: small[i] === "1" ? "small" : "" }, text.slice(i, j).padEnd(j - i, " "));
+      run.style.color = MCDU_COLORS[colors[i]] || MCDU_COLORS.w;
+      line.append(run);
+      i = j;
+    }
+    return line;
+  }));
+  for (const lamp of $("mcdu-face").querySelectorAll(".lamp")) lamp.classList.toggle("lit", (m.lit || []).includes(lamp.dataset.lamp));
+  // keys: which have a keybind, and the last one pressed
+  const bound = { mcdu: new Map((m.keys || []).map(([k, , pretty]) => [String(k), pretty])),
+    ufc: new Map((u.keys || []).map(([k, , pretty]) => [String(k), pretty])) };
+  const last = { mcdu: m.last_key ?? null, ufc: u.last_button ?? null };
+  const ufcNames = new Map((d?.ufc_buttons || []).map(([n, t]) => [n, t]));
+  for (const node of $("desk-space").querySelectorAll(".fkey")) {
+    const { panel, key } = node.dataset;
+    const keys = bound[panel].get(key);
+    node.classList.toggle("own", Boolean(keys));
+    node.classList.toggle("last", last[panel] !== null && String(last[panel]) === key);
+    const name = panel === "mcdu" ? MCDU_LABEL[key] || key : ufcNames.get(key) ?? `Button ${key}`;
+    const usual = panel === "mcdu" ? MCDU_USUAL[key] : null;
+    const does = keys ? `sends ${keys}` : usual ? `${usual}, no keybind` : "no keybind";
+    node.title = `${name}: ${does}. Click to ${keys ? "change it" : "give it one"}.`;
+    node.setAttribute("aria-label", node.title);
+  }
+  // the UFC's glass, as its windows show it now
+  const windows = new Map((u.windows || []).map((w) => [w.key, w]));
+  for (const node of $("ufc-face").querySelectorAll(".glass-window")) {
+    const w = windows.get(node.dataset.window);
+    node.querySelector(".glass-text").textContent = w?.shows ?? "";
+    node.classList.toggle("lit", Boolean(w?.on));
+    node.title = w ? `${w.title}. Click to choose what it shows.` : "";
+    node.setAttribute("aria-label", node.title || "UFC window");
+  }
+  const jobs = new Map(d?.ufc_knob_jobs || []);
+  const knobs = new Map((u.knobs || []).map(([id, title, job]) => [id, [title, job]]));
+  for (const node of $("desk-space").querySelectorAll(".fknob")) {
+    const [title, job] = knobs.get(node.dataset.knob) || [node.dataset.knob, "none"];
+    node.classList.toggle("own", job !== "none");
+    node.title = `${title}: ${(jobs.get(job) || job).toLowerCase()}. Click to change.`;
+    node.setAttribute("aria-label", node.title);
+  }
 }
 
 // ---- trying the buttons
