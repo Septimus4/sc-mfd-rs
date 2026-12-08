@@ -1,0 +1,278 @@
+{
+  "format": 1,
+  "name": "SHIP",
+  "buttons": {
+    "1": {
+      "label": "+",
+      "keys": "f5",
+      "name": "WEAPONS +",
+      "hold": "WEAPONS MAX",
+      "preset": "weapons_up"
+    },
+    "i1": {
+      "label": "WPN",
+      "keys": "p",
+      "name": "WEAPONS",
+      "confirm": "off",
+      "state": "weapons",
+      "preset": "weapons"
+    },
+    "2": {
+      "label": "-",
+      "keys": "lalt+f5",
+      "name": "WEAPONS -",
+      "hold": "WEAPONS MIN",
+      "preset": "weapons_down"
+    },
+    "i2": {
+      "label": "+",
+      "keys": "f6",
+      "name": "THRUSTERS +",
+      "hold": "THRUSTERS MAX",
+      "preset": "thrusters_up"
+    },
+    "3": {
+      "label": "THR",
+      "keys": "i",
+      "name": "THRUSTERS",
+      "confirm": "off",
+      "state": "engines",
+      "preset": "thrusters"
+    },
+    "i3": {
+      "label": "-",
+      "keys": "lalt+f6",
+      "name": "THRUSTERS -",
+      "hold": "THRUSTERS MIN",
+      "preset": "thrusters_down"
+    },
+    "4": {
+      "label": "+",
+      "keys": "f7",
+      "name": "SHIELDS +",
+      "hold": "SHIELDS MAX",
+      "preset": "shields_up"
+    },
+    "i4": {
+      "label": "SHLD",
+      "keys": "o",
+      "name": "SHIELDS",
+      "confirm": "off",
+      "state": "shields",
+      "preset": "shields"
+    },
+    "5": {
+      "label": "-",
+      "keys": "lalt+f7",
+      "name": "SHIELDS -",
+      "hold": "SHIELDS MIN",
+      "preset": "shields_down"
+    },
+    "6": {
+      "label": "FLT RDY",
+      "keys": "ralt+rctrl+rshift+r",
+      "name": "FLIGHT READY",
+      "state": "flight_ready",
+      "preset": "flight_ready"
+    },
+    "7": {
+      "label": "PWR ALL",
+      "keys": "u",
+      "name": "FLIGHT POWER ALL",
+      "state": "power_all",
+      "preset": "power_all"
+    },
+    "9": {
+      "label": "ACCEPT",
+      "keys": "lbracket",
+      "name": "ACCEPT",
+      "on_foot": true,
+      "preset": "accept"
+    },
+    "10": {
+      "label": "ATC",
+      "keys": "lalt+n",
+      "name": "ATC REQUEST",
+      "preset": "atc"
+    },
+    "11": {
+      "label": "GEAR",
+      "keys": "n",
+      "name": "LANDING GEAR",
+      "hold": "AUTO LAND",
+      "hold_alone": true,
+      "state": "gear",
+      "preset": "gear"
+    },
+    "i9": {
+      "label": "VTOL",
+      "keys": "k",
+      "name": "VTOL",
+      "state": "vtol",
+      "preset": "vtol"
+    },
+    "12": {
+      "label": "DOCK",
+      "keys": "ralt+n",
+      "name": "DOCKING",
+      "preset": "dock"
+    },
+    "13": {
+      "label": "HDLT",
+      "keys": "l",
+      "name": "HEADLIGHTS",
+      "state": "lights",
+      "preset": "headlights"
+    },
+    "i11": {
+      "label": "LAMP",
+      "keys": "ralt+l",
+      "name": "LIGHT AMP",
+      "state": "light_amp",
+      "preset": "light_amp"
+    },
+    "i12": {
+      "label": "PORT\nLOCK",
+      "keys": "ralt+k",
+      "name": "PORT LOCK",
+      "state": "doors_locked",
+      "preset": "port_lock"
+    },
+    "15": {
+      "label": "DOORS",
+      "keys": "ralt+rshift+semicolon",
+      "name": "DOORS",
+      "state": "doors_open",
+      "preset": "doors"
+    },
+    "16": {
+      "label": "REPAIR",
+      "keys": "",
+      "name": "REPAIR ALL",
+      "in_game": true,
+      "preset": "repair"
+    },
+    "17": {
+      "label": "EJECT",
+      "keys": "ralt+y",
+      "name": "EJECT",
+      "confirm": true,
+      "preset": "eject"
+    },
+    "19": {
+      "label": "XFRM",
+      "keys": "lalt+k",
+      "name": "SHIP TRANSFORM",
+      "state": "transform",
+      "preset": "transform"
+    },
+    "i16": {
+      "label": "STG",
+      "keys": "ralt+rctrl+rshift+comma",
+      "name": "STAGGERED FIRE",
+      "state": "staggered_fire",
+      "preset": "stagger"
+    },
+    "20": {
+      "label": "TRT\n1-3",
+      "choices": [
+        "period",
+        "rctrl+period",
+        "ralt+rctrl+period"
+      ],
+      "name": "REMOTE TURRET",
+      "preset": "turrets"
+    }
+  },
+  "groups": [
+    [
+      "1",
+      "2"
+    ],
+    [
+      "i2",
+      "i3"
+    ],
+    [
+      "4",
+      "5"
+    ],
+    [
+      "11",
+      "12"
+    ],
+    [
+      "13",
+      "i11"
+    ]
+  ],
+  "colors": {
+    "fg": [
+      80,
+      255,
+      100
+    ],
+    "info": [
+      70,
+      205,
+      95
+    ],
+    "dim": [
+      40,
+      150,
+      60
+    ],
+    "warn": [
+      255,
+      200,
+      40
+    ],
+    "missile": [
+      255,
+      130,
+      20
+    ],
+    "alert": [
+      255,
+      70,
+      50
+    ],
+    "prompt": [
+      226,
+      237,
+      226
+    ]
+  },
+  "style": {
+    "plus_minus": "hollow_arrows",
+    "marks": "upright",
+    "black_marks": "12",
+    "groups": "edge_line"
+  },
+  "widgets": {
+    "top": [
+      {
+        "type": "ship"
+      },
+      {
+        "type": "place"
+      },
+      {
+        "type": "status"
+      }
+    ],
+    "middle": [
+      {
+        "type": "warnings"
+      }
+    ],
+    "bottom": [
+      {
+        "type": "hangar"
+      },
+      {
+        "type": "server"
+      }
+    ]
+  }
+}

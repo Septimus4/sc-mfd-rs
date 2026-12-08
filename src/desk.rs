@@ -1,0 +1,416 @@
+//! The other WINCTRL panels on the desk, run by MFD 1: the MCDU and the UFC + HUD panel. This is what the app sees of
+//! them: their keys in, their screens and lamps out a few times a second (each panel is written only on change), their
+//! settings from config.json or the editor's Settings tab, and what they are now, for that tab.
+use crate::core::Core;
+use crate::mcdu::{self, Mcdu};
+use crate::mcdu_pages::{self, McduUi};
+use crate::ufc::{self, Ufc};
+use crate::ufc_pages::{self, UfcUi};
+use crate::util::Json;
+use serde_json::json;
+
+const EVERY_S: f64 = 0.25;
+/// A level changed by hand (a knob, BRT/DIM) is saved this long after the last change, not on every step.
+const SAVE_AFTER_S: f64 = 2.0;
+
+pub struct Desk {
+    mcdu: Option<(Mcdu, McduUi)>,
+    ufc: Option<(Ufc, UfcUi)>,
+    next: f64,
+    /// when to save levels changed by hand
+    save_at: Option<f64>,
+    /// levels a knob set for every MFD, for the loop that runs them to hand out: (job, 0 to 1)
+    pub mfd_levels: Vec<(String, f64)>,
+}
+
+fn enabled(cfg: &Json) -> bool {
+    cfg["enabled"] != json!(false)
+}
+
+fn start_mcdu(cfg: &Json) -> (Mcdu, McduUi) {
+    (Mcdu::new(cfg), McduUi::new(cfg))
+}
+
+fn start_ufc(cfg: &Json) -> (Ufc, UfcUi) {
+    let ui = UfcUi::new(cfg);
+    (Ufc::new(ui.lamps.clone()), ui)
+}
+
+/// Whether keys sent now would reach the game (the window it sends to is in front, or none is set).
+pub fn game_in_front(c: &Core) -> bool {
+    let target = c.cfg["sc_keys"]["send_to"].as_str().unwrap_or("").to_lowercase();
+    target.is_empty() || c.foreground_exe() == target
+}
+
+fn level_pct(v: u8) -> i64 {
+    (v as f64 / 2.55).round() as i64
+}
+
+fn pairs(l: &[(&str, &str)]) -> Json {
+    l.iter().map(|(a, b)| json!([a, b])).collect()
+}
+
+/// Each UFC window for the editor: its binding, what it shows now, and what's wrong with it.
+fn ufc_windows(ui: &UfcUi, s: &crate::signals::Signals) -> Json {
+    ufc_pages::windows()
+        .iter()
+        .filter_map(|(key, title, letters, _)| {
+            let b = ui.binding(key)?;
+            let shows = match *key {
+                "scratchpad" => format!("{:<2} {:>7}", b.text, ufc_pages::scratch_text(b, s)),
+                k if k.starts_with("comm") => ufc_pages::comm_count(b, s).map(|n| n.to_string()).unwrap_or_default(),
+                _ => format!("{}{:<4}", if b.lit(s) { ":" } else { " " }, ufc_pages::option_text(b, s)),
+            };
+            let current = b.value(s).map(|v| v.json());
+            Some(json!({
+                "key": key, "title": title, "letters": letters,
+                "choice": b.choice, "text": b.text, "value": b.value, "lit": b.lit,
+                "shows": shows, "now": current, "on": b.lit(s),
+                "error": b.error, "unknown": b.unknown_signals(),
+            }))
+        })
+        .collect()
+}
+
+/// A window's choices for the editor: [id, title]. A family (`power:*`) becomes one per member the game gives now.
+fn choice_list(w: &crate::games::Window, s: &crate::signals::Signals) -> Json {
+    let mut out = Vec::new();
+    for c in &w.choices {
+        if !c.id.ends_with('*') {
+            out.push(json!([c.id, c.title]));
+            continue;
+        }
+        let (Some(family), Some(prefix)) = (c.id.strip_suffix('*'), c.lit.split('*').next().filter(|p| !p.is_empty()))
+        else {
+            continue;
+        };
+        for (name, _) in s.iter() {
+            if let Some(member) = name.strip_prefix(prefix) {
+                if let Some(m) = w.choice(&format!("{family}{member}")) {
+                    out.push(json!([m.id, m.title]));
+                }
+            }
+        }
+    }
+    json!(out)
+}
+
+/// The pack's signals for the editor, with their value now: [name, title, unit, group, kind, value or null]. A family
+/// (`power.*`) is listed, then each member the game gives now.
+fn signal_list(pack: &crate::games::Pack, s: &crate::signals::Signals) -> Json {
+    let mut out = Vec::new();
+    // by group, in the pack's order of groups (one it doesn't list goes last)
+    let rank = |g: &str| pack.groups.iter().position(|x| x == g).unwrap_or(usize::MAX);
+    let mut infos: Vec<&crate::games::SignalInfo> = pack.signals.iter().collect();
+    infos.sort_by_key(|i| rank(&i.group));
+    for i in infos {
+        match i.name.strip_suffix('*') {
+            Some(prefix) => {
+                out.push(json!([i.name, i.title, i.unit, i.group, i.kind, null]));
+                for (name, v) in s.iter().filter(|(n, _)| n.starts_with(prefix)) {
+                    out.push(json!([name, "", i.unit, i.group, i.kind, v.json()]));
+                }
+            }
+            None => out.push(json!([i.name, i.title, i.unit, i.group, i.kind, s.get(&i.name).map(|v| v.json())])),
+        }
+    }
+    json!(out)
+}
+
+impl Desk {
+    pub fn new(cfg: &Json) -> Desk {
+        Desk {
+            mcdu: enabled(&cfg["mcdu"]).then(|| start_mcdu(&cfg["mcdu"])),
+            ufc: enabled(&cfg["ufc"]).then(|| start_ufc(&cfg["ufc"])),
+            next: 0.0,
+            save_at: None,
+            mfd_levels: Vec::new(),
+        }
+    }
+
+    pub fn update(&mut self, c: &mut Core) {
+        let front = game_in_front(c);
+        let mut sends = Vec::new();
+        let mut changed = false;
+        if let Some((m, ui)) = self.mcdu.as_mut() {
+            for e in m.poll() {
+                changed = true;
+                if let mcdu::Event::Key(n, down) = e {
+                    for d in ui.on_key(c, n, down, front) {
+                        match d {
+                            mcdu_pages::Do::Send(combo) => sends.push(("MCDU", combo)),
+                            mcdu_pages::Do::Brightness(_) => self.save_at = Some(c.t + SAVE_AFTER_S),
+                        }
+                    }
+                }
+            }
+        }
+        let mut for_mcdu = Vec::new();
+        if let Some((u, ui)) = self.ufc.as_mut() {
+            for e in u.poll() {
+                changed = true;
+                match e {
+                    ufc::Event::Key(n, down) => {
+                        if let Some(combo) = ui.on_key(n, down, front) {
+                            sends.push(("UFC", combo));
+                        }
+                    }
+                    ufc::Event::Axis(axis, at) => {
+                        log::debug!("UFC axis {axis} at {:.0}%", at * 100.0);
+                        if let Some((job, level)) = ui.on_axis(axis, at) {
+                            let job = job.to_string();
+                            match job.as_str() {
+                                "glass" => ui.lamps.glass = level,
+                                "key_lights" => ui.lamps.panel = level,
+                                "hud_lights" => ui.lamps.hud = level,
+                                "backlights" => (ui.lamps.panel, ui.lamps.hud) = (level, level),
+                                "mfd_screens" | "mfd_lights" => self.mfd_levels.push((job, level as f64 / 255.0)),
+                                _ => for_mcdu.push((job, level)),
+                            }
+                            self.save_at = Some(c.t + SAVE_AFTER_S);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Some((_, ui)) = self.mcdu.as_mut() {
+            for (job, level) in for_mcdu {
+                match job.as_str() {
+                    "mcdu_screen" => ui.screen_level = level,
+                    "mcdu_keys" => ui.key_level = level,
+                    _ => {}
+                }
+            }
+        }
+        if self.save_at.is_some_and(|t| c.t >= t) {
+            self.keep_levels(c);
+            c.save_config();
+        }
+        if changed || c.t >= self.next {
+            self.next = c.t + EVERY_S;
+            if let Some((m, ui)) = self.mcdu.as_mut() {
+                let screen = ui.screen(c);
+                m.show(&screen);
+                m.set_lamps(ui.key_level, ui.screen_level, ui.marker_level, &ui.indicators(c));
+            }
+            if let Some((u, ui)) = self.ufc.as_ref() {
+                u.show(&ui.glass(c, front));
+                u.set_lamps(ui.lamps.clone());
+            }
+        }
+        for (who, combo) in sends {
+            match crate::keys::parse(&combo) {
+                Ok(keys) => c.keys.send(&keys),
+                Err(e) => log::warn!("{who}: can't send {combo:?}: {e}"),
+            }
+        }
+    }
+
+    /// Put the levels set by hand into config.json's settings (not saved here), so they're kept and the editor shows them.
+    fn keep_levels(&mut self, c: &mut Core) {
+        if self.save_at.take().is_none() {
+            return;
+        }
+        if let Some((_, ui)) = self.mcdu.as_ref() {
+            c.cfg["mcdu"]["brightness"] = json!(level_pct(ui.screen_level));
+            c.cfg["mcdu"]["key_lights"] = json!(level_pct(ui.key_level));
+        }
+        if let Some((_, ui)) = self.ufc.as_ref() {
+            c.cfg["ufc"]["brightness"] = json!(level_pct(ui.lamps.glass));
+            c.cfg["ufc"]["key_lights"] = json!(level_pct(ui.lamps.panel));
+            c.cfg["ufc"]["hud_lights"] = json!(level_pct(ui.lamps.hud));
+        }
+    }
+
+    pub fn close(&mut self) {
+        if let Some((m, _)) = self.mcdu.as_mut() {
+            m.close(3.0);
+        }
+        if let Some((u, _)) = self.ufc.as_mut() {
+            u.close(2.0);
+        }
+    }
+
+    /// For the editor's Settings tab.
+    pub fn state(&self, c: &Core) -> Json {
+        let mc = &c.cfg["mcdu"];
+        let pretty = |combo: &str| crate::panel::pretty(combo);
+        let mcdu = match &self.mcdu {
+            Some((m, ui)) => json!({
+                "enabled": true, "connected": m.connected(),
+                "brightness": level_pct(ui.screen_level), "key_lights": level_pct(ui.key_level), "indicators": level_pct(ui.marker_level),
+                "page": mc["page"].as_str().unwrap_or("menu"), "showing": format!("{:?}", ui.page).to_lowercase(),
+                "keys": ui.binds().iter().map(|(n, combo)| json!([mcdu::key_name(*n), combo, pretty(combo)])).collect::<Vec<_>>(),
+                "last_key": ui.last_key().map(mcdu::key_name),
+            }),
+            None => json!({"enabled": false}),
+        };
+        let signals = crate::signals::star_citizen(c, game_in_front(c));
+        let pack = crate::games::star_citizen();
+        let ufc = match &self.ufc {
+            Some((u, ui)) => json!({
+                "enabled": true, "connected": u.connected(),
+                "brightness": level_pct(ui.lamps.glass), "key_lights": level_pct(ui.lamps.panel), "hud_lights": level_pct(ui.lamps.hud),
+                "windows": ufc_windows(ui, &signals),
+                "keys": ui.binds.iter().map(|(n, combo)| json!([n.to_string(), combo, pretty(combo)])).collect::<Vec<_>>(),
+                "last_button": ui.last_button,
+                "knobs": ufc_pages::KNOBS.iter().zip(ui.knobs.iter()).map(|(k, job)| json!([k.1, k.2, job])).collect::<Vec<_>>(),
+            }),
+            None => json!({"enabled": false}),
+        };
+        json!({
+            "mcdu": mcdu, "ufc": ufc,
+            "mcdu_pages": pairs(&mcdu_pages::PAGES),
+            "mcdu_key_names": mcdu::KEYS.to_vec(),
+            "ufc_choices": {
+                "scratchpad": choice_list(&pack.scratchpad, &signals),
+                "options": choice_list(&pack.options, &signals),
+                "comm": choice_list(&pack.comm, &signals),
+            },
+            "game": {"name": pack.name, "about": pack.about, "problems": pack.problems},
+            "signals": signal_list(pack, &signals),
+            "functions": crate::expr::FUNCTIONS.iter().map(|f| f.3).collect::<Vec<_>>(),
+            "ufc_knob_jobs": pairs(&ufc_pages::KNOB_JOBS),
+            "ufc_buttons": ufc_pages::BUTTONS.iter().map(|(n, _)| json!([n.to_string(), ufc_pages::button_title(*n)])).collect::<Vec<_>>(),
+            "levels": [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+        })
+    }
+
+    /// A setting from the Settings tab: "mcdu:brightness=80", "ufc:option3=gear", "mcdu:bind=LSK1R=lalt+n" (an empty
+    /// combo unbinds). Checked here; saved to config.json. False if it isn't one.
+    pub fn command(&mut self, c: &mut Core, panel: &str, value: &str) -> bool {
+        let Some((key, v)) = value.split_once('=') else { return false };
+        let pct = || v.parse::<i64>().ok().filter(|n| (0..=100).contains(n));
+        let on_off = || match v {
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => None,
+        };
+        let combo_ok = |combo: &str| combo.trim().is_empty() || crate::keys::parse(combo).is_ok();
+        // a knob turned a moment ago isn't saved yet: keep it, or reloading the settings below would undo it
+        self.keep_levels(c);
+        let cfg = &mut c.cfg[panel];
+        if !cfg.is_object() {
+            *cfg = json!({});
+        }
+        match (panel, key) {
+            ("mcdu" | "ufc", "enabled") => {
+                let Some(on) = on_off() else { return false };
+                cfg["enabled"] = json!(on);
+            }
+            ("mcdu", "brightness" | "key_lights" | "indicators")
+            | ("ufc", "brightness" | "key_lights" | "hud_lights") => {
+                let Some(n) = pct() else { return false };
+                cfg[key] = json!(n);
+            }
+            ("mcdu", "page") if mcdu_pages::PAGES.iter().any(|p| p.0 == v) => cfg["page"] = json!(v),
+            (
+                "ufc",
+                k @ ("scratchpad" | "comm1" | "comm2" | "option1" | "option2" | "option3" | "option4" | "option5"),
+            ) => {
+                let Some(&(_, _, letters, window)) = ufc_pages::windows().iter().find(|w| w.0 == k) else {
+                    return false;
+                };
+                let letters_key = if k == "scratchpad" { "label" } else { "text" };
+                let binding = match serde_json::from_str::<Json>(v) {
+                    Ok(o) if o.is_object() => {
+                        let fits = |key: &str| {
+                            o[key].is_null()
+                                || o[key].as_str().is_some_and(|t| t.chars().count() <= ufc_pages::MAX_BINDING)
+                        };
+                        if !fits("value") || !fits("lit") || !fits("label") || !fits("text") {
+                            return false;
+                        }
+                        ufc_pages::Binding::from_cfg(&o, window, "none", letters)
+                    }
+                    _ if window.choice(v).is_some() => ufc_pages::Binding::from_cfg(&json!(v), window, "none", letters),
+                    _ => return false,
+                };
+                let saved = binding.to_cfg(letters_key);
+                match k.strip_prefix("option") {
+                    Some(n) => {
+                        let i = n.parse::<usize>().unwrap_or(1) - 1;
+                        let current = UfcUi::new(cfg).options;
+                        let mut list: Vec<Json> = current.iter().map(|b| b.to_cfg("text")).collect();
+                        list[i] = saved;
+                        cfg["options"] = json!(list);
+                    }
+                    None => cfg[k] = saved,
+                }
+            }
+            ("ufc", k) if k.starts_with("knob_") => {
+                let id = &k[5..];
+                if !ufc_pages::KNOBS.iter().any(|n| n.1 == id) || !ufc_pages::KNOB_JOBS.iter().any(|j| j.0 == v) {
+                    return false;
+                }
+                if !cfg["knobs"].is_object() {
+                    cfg["knobs"] = json!({});
+                }
+                cfg["knobs"][id] = json!(v);
+            }
+            (_, "bind") => {
+                let Some((name, combo)) = v.split_once('=') else { return false };
+                let id = match panel {
+                    "mcdu" => match mcdu::key_number(name) {
+                        Some(n) => mcdu::key_name(n).to_string(),
+                        None => return false,
+                    },
+                    _ => match name.trim().parse::<u16>() {
+                        Ok(n) if (1..=128).contains(&n) => n.to_string(),
+                        _ => return false,
+                    },
+                };
+                if !combo_ok(combo) {
+                    return false;
+                }
+                if !cfg["keys"].is_object() {
+                    cfg["keys"] = json!({});
+                }
+                if combo.trim().is_empty() {
+                    if let Some(o) = cfg["keys"].as_object_mut() {
+                        o.remove(&id);
+                    }
+                } else {
+                    cfg["keys"][&id] = json!(combo.trim().to_lowercase());
+                }
+            }
+            _ => return false,
+        }
+        c.save_config();
+        self.apply(c, panel);
+        true
+    }
+
+    /// Use the panel's settings as they are in config.json now, starting or stopping it as needed.
+    fn apply(&mut self, c: &Core, panel: &str) {
+        let cfg = &c.cfg[panel];
+        match panel {
+            "mcdu" => match (enabled(cfg), self.mcdu.as_mut()) {
+                (true, Some((_, ui))) => ui.reload(cfg),
+                (true, None) => self.mcdu = Some(start_mcdu(cfg)),
+                (false, Some(_)) => {
+                    if let Some((mut m, _)) = self.mcdu.take() {
+                        m.close(3.0);
+                    }
+                }
+                (false, None) => {}
+            },
+            _ => match (enabled(cfg), self.ufc.as_mut()) {
+                (true, Some((_, ui))) => {
+                    let last = ui.last_button;
+                    *ui = UfcUi::new(cfg);
+                    ui.last_button = last;
+                }
+                (true, None) => self.ufc = Some(start_ufc(cfg)),
+                (false, Some(_)) => {
+                    if let Some((mut u, _)) = self.ufc.take() {
+                        u.close(2.0);
+                    }
+                }
+                (false, None) => {}
+            },
+        }
+        self.next = 0.0;
+    }
+}

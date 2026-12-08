@@ -1,0 +1,66 @@
+# Checks every push and pull request: formatting, lints, tests, the editor's script, and a release build.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  check:
+    name: Lint, test and build
+    # the app is Windows only (HID, DisplayLink screens, SendInput)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Formatting
+        run: cargo fmt --check
+
+      - name: Lints
+        run: cargo clippy --all-targets --locked
+
+      - name: Tests
+        # the tests that need the panels plugged in are #[ignore]d and don't run here
+        run: cargo test --locked
+
+      - name: Editor script parses
+        # index.html loads it as a module, so it's checked as one
+        shell: pwsh
+        run: |
+          Copy-Item assets/web/editor.js "$env:RUNNER_TEMP/editor.mjs"
+          node --check "$env:RUNNER_TEMP/editor.mjs"
+
+      - name: Release build
+        run: cargo build --release --locked
+
+      - name: Package
+        shell: pwsh
+        run: ./scripts/package.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SC-MFD-${{ github.sha }}
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          retention-days: 14

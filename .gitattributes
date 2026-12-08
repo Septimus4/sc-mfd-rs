@@ -1,0 +1,4 @@
+# Keep LF in the repository and in every checkout, so rustfmt and the CI see the same files everywhere.
+* text=auto eol=lf
+*.ico binary
+*.png binary

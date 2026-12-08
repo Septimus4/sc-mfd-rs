@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>MFD panel editor</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/editor.css">
+  <script type="module" src="/editor.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <img src="/icon.svg" alt="" width="26" height="26">
+      <h1>MFD panel editor</h1>
+    </div>
+    <button type="button" class="setup" id="setup" hidden></button>
+    <p class="saved" id="saved" role="status"></p>
+    <div class="actions">
+      <button type="button" id="undo" title="Undo (Ctrl+Z)">Undo</button>
+      <button type="button" id="redo" title="Redo (Ctrl+Y)">Redo</button>
+      <button type="button" id="discard" title="Go back to the last saved version. You can undo this.">Discard</button>
+      <button type="button" id="save-all" title="Save every panel with changes" hidden>Save all</button>
+      <button type="button" id="save" class="main" title="Save this panel (Ctrl+S)">Save</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="stage" aria-label="Your MFD">
+      <nav class="panels" id="panels" aria-label="Your panels, and where they are on the MFD's switch"></nav>
+      <div class="stage-bar">
+        <div class="switch" role="group" aria-label="What clicking a button does">
+          <button type="button" id="mode-edit" aria-pressed="true">Edit buttons</button>
+          <button type="button" id="mode-try" aria-pressed="false">Try buttons</button>
+        </div>
+        <select class="situation-list" id="situation-list" aria-label="Show the MFD in a situation"></select>
+        <p class="playing" id="playing" aria-live="polite"></p>
+        <button type="button" class="on-mfd" id="on-mfd" aria-pressed="false" aria-describedby="safe" disabled>Show on MFD</button>
+      </div>
+
+      <div class="stage-main">
+        <div class="mfd-space">
+          <div class="mfd" id="mfd">
+            <div class="glass" id="glass">
+              <canvas id="screen" width="756" height="756" role="img" aria-label="Live preview of the MFD screen"></canvas>
+              <div class="shade" id="shade" hidden></div>
+              <div class="boxes" id="boxes" hidden></div>
+              <div class="outline" id="outline" hidden></div>
+            </div>
+          </div>
+        </div>
+        <div class="situations" id="situations" role="group" aria-label="Show the MFD in different situations"></div>
+      </div>
+      <p class="safe" id="safe" role="status">This is a preview. It never sends keys to the game.</p>
+    </section>
+
+    <aside class="side" aria-label="Settings">
+      <div class="tabs" role="tablist" id="tabs">
+        <button type="button" role="tab" id="tab-panels" aria-controls="pane" data-tab="panels">Panels</button>
+        <button type="button" role="tab" id="tab-button" aria-controls="pane" data-tab="button">Button</button>
+        <button type="button" role="tab" id="tab-keys" aria-controls="pane" data-tab="keys">Keys</button>
+        <button type="button" role="tab" id="tab-widgets" aria-controls="pane" data-tab="widgets">Widgets</button>
+        <button type="button" role="tab" id="tab-style" aria-controls="pane" data-tab="style">Style</button>
+        <button type="button" role="tab" id="tab-colors" aria-controls="pane" data-tab="colors">Colors</button>
+        <button type="button" role="tab" id="tab-groups" aria-controls="pane" data-tab="groups">Groups</button>
+        <button type="button" role="tab" id="tab-desk" aria-controls="pane" data-tab="desk">MCDU &amp; UFC</button>
+        <button type="button" role="tab" id="tab-settings" aria-controls="pane" data-tab="settings">Settings</button>
+      </div>
+      <div class="pane" id="pane" role="tabpanel" tabindex="-1"></div>
+      <details class="notes" id="notes" hidden>
+        <summary id="notes-title"></summary>
+        <ul id="notes-list"></ul>
+      </details>
+    </aside>
+  </main>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+  <div class="stopped" id="stopped" role="alert" hidden>
+    <div>
+      <h2 id="stopped-title">The editor has closed</h2>
+      <p id="stopped-text">Open it again from the MFD app's tray menu, with <strong>Open the editor (panels and settings)</strong>. Unsaved changes will still be there.</p>
+    </div>
+  </div>
+  <noscript><p class="safe">This page needs JavaScript.</p></noscript>
+</body>
+</html>

@@ -1,0 +1,15 @@
+# build output
+/target/
+/dist/
+
+# the app's settings and logs when run from the repo (it keeps them beside the exe)
+my-setup/
+*.log
+*.tmp
+
+# editors and the OS
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
