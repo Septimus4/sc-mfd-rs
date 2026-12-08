@@ -1,4 +1,7 @@
 # Weekly pull requests for outdated crates and GitHub Actions. CI checks each one.
+#
+# Crates: only minor and patch updates, grouped in one pull request. A major version (a breaking API change, such as
+# ureq 2 -> 3 or windows-sys 0.59 -> 0.61) is upgraded by hand, then tested on the real panels before a release.
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -8,6 +11,27 @@ updates:
     groups:
       crates:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      # For a 0.x crate, Cargo treats 0.17 -> 0.18 as breaking, but Dependabot calls it minor
+      - dependency-name: "fontdue"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "tiny_http"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "png"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "base64"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "regex-lite"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "log"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "native-tls"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "windows-sys"
+        update-types: ["version-update:semver-minor"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

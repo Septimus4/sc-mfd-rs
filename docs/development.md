@@ -91,8 +91,9 @@ flowchart LR
     end
 ```
 
-Dependabot (`.github/dependabot.yml`) opens a pull request once a week when a crate or an action has a new version;
-the crate updates come grouped in one.
+Dependabot (`.github/dependabot.yml`) opens a pull request once a week when an action or a crate has a new version.
+Crate updates come grouped in one, and only those that don't break the API (for a 0.x crate, only patch versions).
+A breaking upgrade (a new major version, or 0.17 to 0.18) is done by hand and tested on the real panels.
 
 ### Making a release
 
