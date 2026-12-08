@@ -16,7 +16,7 @@ Each panel is found by its USB ids, and found again when it's plugged back in (t
 say a device came or went; without it, the app looks every few seconds). Run `SC-MFD.exe --list` to see what it
 finds.
 
-Not driven yet: the ECAM (`BB70`). The Orion throttle and the rudder pedals are left to Star Citizen.
+Not driven yet: the Airbus FCU, EFIS and ECAM, and the F/A-18 PTO 2 (see below). The Orion throttle and the rudder pedals are left to Star Citizen.
 
 ## What is sent to a panel
 
@@ -75,6 +75,43 @@ The knobs are axes of the same game controller:
 The glass is a segment display: 2 letters and 7 digits for the scratchpad, five 4-letter option windows with a ":"
 cue each, and two 2-digit COMM windows. The segment map (`assets/ufc/ufc1.json`) matches the one WinWing's SimAppPro
 uses. Letters look a little short (A, N, R, T) because the glass has no corner segments; that's the hardware.
+
+## Next: Airbus FCU, EFIS and ECAM, and the F/A-18 PTO 2
+
+Not driven yet. These notes come from two open-source drivers, read but not run here:
+[rswilem/winctrl-xplane-plugin](https://github.com/rswilem/winctrl-xplane-plugin) (GPL-3.0, like this app) for the
+FCU, EFIS and ECAM, and [ExoLightFR/PTO2-for-BMS](https://github.com/ExoLightFR/PTO2-for-BMS) (MIT) for the PTO 2.
+Nothing here gets written to a panel until it has been checked on the real one, with one command at a time.
+
+| Panel | USB product id | Inputs | Outputs |
+|---|---|---|---|
+| FCU, with or without EFIS | `BB10` FCU alone, `BC1D` + EFIS-L, `BC1E` + EFIS-R, `BA01` + both | report 1: bytes 1-4 FCU buttons, 5-8 EFIS-L, 9-12 EFIS-R | lamps; the SPD/HDG/ALT/VS glass; each EFIS's QNH glass |
+| ECAM control panel | `BB70` | report 1: 11 bytes of buttons | lamps |
+| PTO 2 (F/A-18 take-off panel) | `BF05` | a game controller | lamps (checked only on firmware 1.04) |
+
+The EFIS panels plug into the FCU, so the three are one USB device; the product id says which are there.
+
+**Lamps** use the same command as the MFD, MCDU and UFC: report `0x02`, then a panel byte, a group byte,
+`00 00 03 49`, the lamp, its level, and five zeros. The panel and group bytes are `10 BB` for the FCU, `0D BF` for
+EFIS-L, `0E BF` for EFIS-R, `70 BB` for the ECAM and `05 BF` for the PTO 2.
+
+| Panel | Lamp numbers |
+|---|---|
+| FCU | 0 backlight, 1 glass backlight, 2 all green lamps' level; on/off: 3 LOC, 5 AP1, 7 AP2, 9 A/THR, 11 EXPED, 13 APPR; 30 EXPED backlight |
+| EFIS (each) | 0 backlight, 1 glass backlight, 2 green lamps' level; on/off: 3 FD, 4 LS, 5 CSTR, 6 WPT, 7 VOR.D, 8 NDB, 9 ARPT |
+| ECAM | 0 backlight, 1 all lamps' level, 3 EMER CANC level; on/off: 4 ENG, 5 BLEED, 6 PRESS, 7 ELEC, 8 HYD, 9 FUEL, 10 APU, 11 COND, 12 DOOR, 13 WHEEL, 14 F/CTL, 15 CLR (left), 16 STS, 17 CLR (right) |
+| PTO 2 | 0 backlight, 1 gear handle (0-255), 2 button lamps' level, 3 flags' level; on/off: 4 MASTER CAUTION, 5 JETT, 6-10 stations CTR, LI, LO, RO, RI, 11 FLAPS, 12 NOSE, 13 FULL, 14 RIGHT, 15 LEFT, 16 HALF, 17 HOOK |
+
+**The FCU's glass** takes a 64-byte `0xF0` report holding segment bytes for SPD (3 digits), HDG (3), ALT (5) and V/S
+(4) plus flag bits (SPD/MACH, HDG/TRK, LVL/CH, the managed dots), then a short commit report. **Each EFIS's glass**
+takes the same pair with its own panel byte, for 4 digits and the QFE/QNH flags. Both carry a packet counter.
+
+**Plan**: in Star Citizen terms the FCU glass shows speed, heading, altitude and vertical speed (or anything chosen,
+as for the UFC windows), its lamps follow states (AP1 = coupled, A/THR = cruise control, LOC = ...), and its knobs
+and buttons send keybinds. Each EFIS shows a number of its own (quantum fuel, hydrogen...) with states on its lamps.
+The ECAM's lamps make a caution panel (ENG, ELEC, FUEL, HYD... lit when that system warns) and its keys send keybinds
+or change MCDU pages. The PTO 2's gear handle lamp follows the gear in transit, its flags the gear and flaps states,
+MASTER CAUTION the cautions. Each gets a face on the editor's MCDU & UFC tab, like the others.
 
 ## SimAppPro
 
