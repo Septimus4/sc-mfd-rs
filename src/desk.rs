@@ -1,7 +1,8 @@
-//! The other WINCTRL panels on the desk, run by MFD 1: the MCDU and the UFC + HUD panel. This is what the app sees of
+//! The other WINCTRL panels on the desk, run by MFD 1: the MCDU, the UFC + HUD panel and the ECAM. This is what the app sees of
 //! them: their keys in, their screens and lamps out a few times a second (each panel is written only on change), their
 //! settings from config.json or the editor's Settings tab, and what they are now, for that tab.
 use crate::core::Core;
+use crate::ecam::{self, Ecam, EcamUi};
 use crate::mcdu::{self, Mcdu};
 use crate::mcdu_pages::{self, McduUi};
 use crate::ufc::{self, Ufc};
@@ -16,6 +17,7 @@ const SAVE_AFTER_S: f64 = 2.0;
 pub struct Desk {
     mcdu: Option<(Mcdu, McduUi)>,
     ufc: Option<(Ufc, UfcUi)>,
+    ecam: Option<(Ecam, EcamUi)>,
     next: f64,
     /// when to save levels changed by hand
     save_at: Option<f64>,
@@ -36,6 +38,11 @@ fn start_mcdu(cfg: &Json) -> (Mcdu, McduUi) {
 fn start_ufc(cfg: &Json) -> (Ufc, UfcUi) {
     let ui = UfcUi::new(cfg);
     (Ufc::new(ui.lamps.clone()), ui)
+}
+
+fn start_ecam(cfg: &Json) -> (Ecam, EcamUi) {
+    let ui = EcamUi::new(cfg);
+    (Ecam::new(ui.lamps_from(&Default::default())), ui)
 }
 
 /// Whether keys sent now would reach the game (the window it sends to is in front, or none is set).
@@ -82,13 +89,29 @@ fn choice_list(w: &crate::games::Window, s: &crate::signals::Signals) -> Json {
             out.push(json!([c.id, c.title]));
             continue;
         }
-        let (Some(family), Some(prefix)) = (c.id.strip_suffix('*'), c.lit.split('*').next().filter(|p| !p.is_empty()))
-        else {
+        // the family's signals: the name before the first `.*` in its binding (`caution.` in `left(caution.*, 3)`)
+        let src = if c.lit.contains(".*") { &c.lit } else { &c.value };
+        let prefix = src.find(".*").map(|i| {
+            let head = &src[..i];
+            let start = head.rfind(|ch: char| !(ch.is_alphanumeric() || ch == '_' || ch == '.')).map_or(0, |j| j + 1);
+            format!("{}.", &head[start..])
+        });
+        let (Some(family), Some(prefix)) = (c.id.strip_suffix('*'), prefix.filter(|p| p.len() > 1)) else {
             continue;
         };
+        let prefix = prefix.as_str();
+        let before = out.len();
         for (name, _) in s.iter() {
             if let Some(member) = name.strip_prefix(prefix) {
                 if let Some(m) = w.choice(&format!("{family}{member}")) {
+                    out.push(json!([m.id, m.title]));
+                }
+            }
+        }
+        // the game isn't saying which there are (it isn't running): the defaults that are of this family, at least
+        if out.len() == before {
+            for d in w.default.iter().filter(|d| d.starts_with(family)) {
+                if let Some(m) = w.choice(d).filter(|_| !out.iter().any(|o| o[0] == json!(d))) {
                     out.push(json!([m.id, m.title]));
                 }
             }
@@ -124,6 +147,7 @@ impl Desk {
         Desk {
             mcdu: enabled(&cfg["mcdu"]).then(|| start_mcdu(&cfg["mcdu"])),
             ufc: enabled(&cfg["ufc"]).then(|| start_ufc(&cfg["ufc"])),
+            ecam: enabled(&cfg["ecam"]).then(|| start_ecam(&cfg["ecam"])),
             next: 0.0,
             save_at: None,
             mfd_levels: Vec::new(),
@@ -177,6 +201,16 @@ impl Desk {
                 }
             }
         }
+        if let Some((e, ui)) = self.ecam.as_mut() {
+            for ev in e.poll() {
+                changed = true;
+                if let ecam::Event::Key(n, down) = ev {
+                    if let Some(combo) = ui.on_key(n, down, front) {
+                        sends.push(("ECAM", combo));
+                    }
+                }
+            }
+        }
         if let Some((_, ui)) = self.mcdu.as_mut() {
             for (job, level) in for_mcdu {
                 match job.as_str() {
@@ -204,6 +238,9 @@ impl Desk {
             if let Some((u, ui)) = self.ufc.as_ref() {
                 u.show(&ui.glass(c, front));
                 u.set_lamps(ui.lamps.clone());
+            }
+            if let Some((e, ui)) = self.ecam.as_ref() {
+                e.set_lamps(&ui.lamps_from(&crate::signals::star_citizen(c, front)));
             }
         }
         for (who, combo) in sends {
@@ -237,6 +274,9 @@ impl Desk {
         if let Some((u, _)) = self.ufc.as_mut() {
             u.close(2.0);
         }
+        if let Some((e, _)) = self.ecam.as_mut() {
+            e.close(2.0);
+        }
     }
 
     /// For the editor's Settings tab.
@@ -268,8 +308,24 @@ impl Desk {
             }),
             None => json!({"enabled": false}),
         };
+        let ecam = match &self.ecam {
+            Some((e, ui)) => json!({
+                "enabled": true, "connected": e.connected(),
+                "backlight": level_pct(ui.backlight), "lamp_level": level_pct(ui.level),
+                "lamps": ecam::lamp_keys().filter_map(|(n, id, label, _)| {
+                    let b = ui.binding(id)?;
+                    Some(json!({"key": id, "button": n, "title": label, "choice": b.choice, "lit": b.lit,
+                        "on": b.lit(&signals), "error": b.error, "unknown": b.unknown_signals()}))
+                }).collect::<Vec<_>>(),
+                "keys": ui.binds.iter().map(|(n, combo)| json!([n.to_string(), combo, pretty(combo)])).collect::<Vec<_>>(),
+                "last_key": ui.last_key,
+            }),
+            None => json!({"enabled": false}),
+        };
         json!({
-            "mcdu": mcdu, "ufc": ufc,
+            "mcdu": mcdu, "ufc": ufc, "ecam": ecam,
+            "ecam_keys": ecam::KEYS.iter().map(|k| json!([k.0.to_string(), k.1, k.2, k.3.is_some()])).collect::<Vec<_>>(),
+            "ecam_choices": choice_list(&pack.lamps, &signals),
             "mcdu_pages": pairs(&mcdu_pages::PAGES),
             "mcdu_key_names": mcdu::KEYS.to_vec(),
             "ufc_choices": {
@@ -304,12 +360,13 @@ impl Desk {
             *cfg = json!({});
         }
         match (panel, key) {
-            ("mcdu" | "ufc", "enabled") => {
+            ("mcdu" | "ufc" | "ecam", "enabled") => {
                 let Some(on) = on_off() else { return false };
                 cfg["enabled"] = json!(on);
             }
             ("mcdu", "brightness" | "key_lights" | "indicators")
-            | ("ufc", "brightness" | "key_lights" | "hud_lights") => {
+            | ("ufc", "brightness" | "key_lights" | "hud_lights")
+            | ("ecam", "backlight" | "lamp_level") => {
                 let Some(n) = pct() else { return false };
                 cfg[key] = json!(n);
             }
@@ -348,6 +405,27 @@ impl Desk {
                     None => cfg[k] = saved,
                 }
             }
+            ("ecam", k) if k.starts_with("lamp_") => {
+                let id = &k[5..];
+                if !ecam::lamp_keys().any(|l| l.1 == id) {
+                    return false;
+                }
+                let pack = crate::games::star_citizen();
+                let saved = match serde_json::from_str::<Json>(v) {
+                    Ok(o) if o.is_object() => {
+                        if o["lit"].as_str().is_none_or(|t| t.chars().count() > ufc_pages::MAX_BINDING) {
+                            return false;
+                        }
+                        json!({"lit": o["lit"]})
+                    }
+                    _ if pack.lamps.choice(v).is_some() => json!(v),
+                    _ => return false,
+                };
+                if !cfg["lamps"].is_object() {
+                    cfg["lamps"] = json!({});
+                }
+                cfg["lamps"][id] = saved;
+            }
             ("ufc", k) if k.starts_with("knob_") => {
                 let id = &k[5..];
                 if !ufc_pages::KNOBS.iter().any(|n| n.1 == id) || !ufc_pages::KNOB_JOBS.iter().any(|j| j.0 == v) {
@@ -364,6 +442,10 @@ impl Desk {
                     "mcdu" => match mcdu::key_number(name) {
                         Some(n) => mcdu::key_name(n).to_string(),
                         None => return false,
+                    },
+                    "ecam" => match name.trim().parse::<u16>() {
+                        Ok(n) if ecam::KEYS.iter().any(|k| k.0 == n) => n.to_string(),
+                        _ => return false,
                     },
                     _ => match name.trim().parse::<u16>() {
                         Ok(n) if (1..=128).contains(&n) => n.to_string(),
@@ -401,6 +483,20 @@ impl Desk {
                 (false, Some(_)) => {
                     if let Some((mut m, _)) = self.mcdu.take() {
                         m.close(3.0);
+                    }
+                }
+                (false, None) => {}
+            },
+            "ecam" => match (enabled(cfg), self.ecam.as_mut()) {
+                (true, Some((_, ui))) => {
+                    let last = ui.last_key;
+                    *ui = EcamUi::new(cfg);
+                    ui.last_key = last;
+                }
+                (true, None) => self.ecam = Some(start_ecam(cfg)),
+                (false, Some(_)) => {
+                    if let Some((mut e, _)) = self.ecam.take() {
+                        e.close(2.0);
                     }
                 }
                 (false, None) => {}

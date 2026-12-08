@@ -301,13 +301,13 @@ behaviour (power, alerts, ship changes) across all three.
 
 ### 4.5 Other WINCTRL panels
 
-The same desk has more WINCTRL hardware, all on USB VID 4098. The MCDU (§4.6) and the UFC + HUD panel (§4.7) are
-driven since v0.2; the rest is the list to look into, roughly by value:
+The same desk has more WINCTRL hardware, all on USB VID 4098. The MCDU (§4.6), the UFC + HUD panel (§4.7) and the ECAM
+are driven since v0.2; the rest is the list to look into, roughly by value:
 
 | Panel | USB id | What it has | Idea for Star Citizen |
 |---|---|---|---|
 | 32 MCDU (captain) | 4098:BB36 | a character screen, a keypad, line-select keys, backlight | a text page per situation: quantum route and fuel, contract notes, server and hangar times; line-select keys as buttons |
-| 32 ECAM | 4098:BB70 | buttons with lights | caution lights mirrored on lit buttons (PWR, SHLD, QDRV…), with a press to go to that page on an MFD |
+| 32 ECAM | 4098:BB70 | buttons with lights | done: caution lights on its key lamps (src/ecam.rs), keybinds on its keys; still to do, a press to go to that page on an MFD |
 | CarrierAce UFC 2 + HUD panel | 4098:BBDE | small segment displays, buttons, lights | done (§4.7): a readout, five states, two counts, lights, keybinds |
 | Orion Throttle Base II | 4098:BE62 | lights on the base | lights follow master mode or alerts |
 
@@ -341,7 +341,7 @@ Next for the MCDU:
 2. A scratchpad that does something: type a ship or a location, and the MCDU looks it up (ship list, hangar times).
 3. Context pages: switch to NAV on a quantum spool, to SYSTEMS on a caution, back when it clears (like auto panels).
 4. Contract and server pages from the game log (§6), and the exec hangar timer.
-5. The ECAM next to it: its lit buttons as caution lights (the same SET_LEDX, different part).
+5. ~~The ECAM next to it~~ done: its key lamps are caution lights (the same SET_LEDX, part 0xBB70).
 
 ### 4.7 The UFC and HUD panel (done, first version)
 

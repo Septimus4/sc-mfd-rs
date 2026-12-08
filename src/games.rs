@@ -73,6 +73,8 @@ pub struct Pack {
     pub scratchpad: Window,
     pub options: Window,
     pub comm: Window,
+    /// when each ECAM key lamp is lit: its own choices, then the UFC option windows'
+    pub lamps: Window,
     /// what's wrong in it, in words for the editor
     pub problems: Vec<String>,
 }
@@ -108,13 +110,21 @@ impl Pack {
             });
         }
         let ufc = &j["ufc"];
-        p.scratchpad = p.window(&ufc["scratchpad"], "scratchpad", "label", 2);
-        p.options = p.window(&ufc["options"], "option", "text", 4);
-        p.comm = p.window(&ufc["comm"], "COMM", "", 0);
+        p.scratchpad = p.window(&ufc["scratchpad"], "UFC scratchpad", "label", 2);
+        p.options = p.window(&ufc["options"], "UFC option", "text", 4);
+        p.comm = p.window(&ufc["comm"], "UFC COMM", "", 0);
+        let mut lamps = p.window_with(&j["ecam"]["lamps"], "ECAM lamp", "", 0, &p.options.choices.clone());
+        lamps.choices.dedup_by(|a, b| a.id == b.id);
+        p.lamps = lamps;
         p
     }
 
     fn window(&mut self, j: &Json, what: &str, text_key: &str, letters: usize) -> Window {
+        self.window_with(j, what, text_key, letters, &[])
+    }
+
+    /// A window whose list goes on with `more` (choices already checked) after its own.
+    fn window_with(&mut self, j: &Json, what: &str, text_key: &str, letters: usize, more: &[Choice]) -> Window {
         let default = match &j["default"] {
             Json::Array(a) => a.iter().map(s).collect(),
             Json::String(d) => vec![d.clone()],
@@ -130,23 +140,24 @@ impl Pack {
                 lit: s(&v["lit"]),
             };
             if c.id.is_empty() {
-                self.problems.push(format!("a UFC {what} choice has no id"));
+                self.problems.push(format!("a {what} choice has no id"));
                 continue;
             }
             if letters > 0 && c.text.chars().count() > letters && c.text != "*" {
-                self.problems.push(format!("UFC {what} choice {}: {:?} is more than {letters} letters", c.id, c.text));
+                self.problems.push(format!("{what} choice {}: {:?} is more than {letters} letters", c.id, c.text));
             }
             for (key, src) in [("value", &c.value), ("lit", &c.lit)] {
                 let src = src.replace(".*", ".X");
                 if let Err(e) = (!src.is_empty()).then(|| expr::parse(&src)).transpose() {
-                    self.problems.push(format!("UFC {what} choice {}: its {key} can't be read: {e}", c.id));
+                    self.problems.push(format!("{what} choice {}: its {key} can't be read: {e}", c.id));
                 }
             }
             w.choices.push(c);
         }
+        w.choices.extend(more.iter().filter(|c| c.id != "none").cloned());
         for d in &w.default {
             if w.choice(d).is_none() {
-                self.problems.push(format!("the UFC {what} default {d:?} isn't one of its choices"));
+                self.problems.push(format!("the {what} default {d:?} isn't one of its choices"));
             }
         }
         w

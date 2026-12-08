@@ -2386,7 +2386,7 @@ function settingsPane() {
 }
 
 // ---- the MCDU and the UFC + HUD panel: the MFD app runs them, so their settings are the app's, used and saved straight away
-const deskNew = { mcdu: "", ufc: "" };          // the key or button a new keybind is for
+const deskNew = { mcdu: "", ufc: "", ecam: "" };          // the key or button a new keybind is for
 let deskShown = null;                            // what the MCDU & UFC tab was last drawn from
 let deskSignalsOpen = false;                     // is the list of signals open?
 
@@ -2407,7 +2407,7 @@ function deskSet(command) {
 }
 
 function deskPane() {
-  const head = el("div", { className: "head" }, el("h2", {}, "MCDU & UFC"));
+  const head = el("div", { className: "head" }, el("h2", {}, "MCDU, UFC & ECAM"));
   const s = app?.settings;
   if (!s) {
     return [head, el("p", { className: "hint" }, app ? "Start the MFD app: these panels are its own, so their settings appear here once it's running."
@@ -2545,8 +2545,48 @@ function deskPane() {
       ...binds("ufc", u.keys, d.ufc_buttons, (k) => d.ufc_buttons.find(([n]) => n === String(k))?.[1] ?? `Button ${k}`, u.last_button),
     ] : []));
 
+  const e = d.ecam || { enabled: false };
+  // an ECAM key lamp: one of the game's choices, or your own test
+  const lampRow = (l) => {
+    const list = [...d.ecam_choices];
+    if (l.choice !== "custom" && !list.some(([k]) => k === l.choice)) list.push([l.choice, l.choice]);
+    list.push(["custom", "Your own\u2026"]);
+    const send = (b) => deskSet(`ecam:lamp_${l.key}=${asciiJson(b)}`);
+    const chooser = select(list, l.choice, (v) => (v === "custom" ? send({ lit: l.lit }) : deskSet(`ecam:lamp_${l.key}=${v}`)), `ecam_lamp_${l.key}`);
+    const rows = [field(`${l.title}`, chooser, l.on ? "Lit now." : "Out now.")];
+    if (l.choice === "custom") {
+      rows.push(field("Lit when", el("input", {
+        type: "text", value: l.lit, maxLength: 200, placeholder: "caution.THR != \"NOMINAL\"", spellcheck: false, autocomplete: "off",
+        data: { name: `ecam_lamp_${l.key}_lit` }, on: { change: (ev) => send({ lit: ev.target.value }) },
+      }), "A signal that's on/off, or a test: warnings > 0, ship.hydrogen < 20, ship.gear == \"DEPLOYED\"."));
+      if (l.error) rows.push(el("p", { className: "error" }, `Can't be read: ${l.error}.`));
+      if (l.unknown.length) rows.push(el("p", { className: "error" }, `${l.unknown.join(", ")}: not in ${d.game.name}'s signals (a typo?).`));
+    }
+    return el("div", { className: "ufc-window", data: { lamp: l.key } }, ...rows);
+  };
+  const ecamName = (k) => {
+    const x = (d.ecam_keys || []).find(([n]) => n === String(k));
+    return x ? `${x[2]} (${k})` : `Button ${k}`;
+  };
+  const ecam = section("ECAM",
+    onOff("ecam_enabled", "Use the ECAM: Star Citizen's caution lights on its key lamps, and its keys", e.enabled, "ecam:enabled"),
+    e.enabled && (e.connected ? state("good", "Connected: ECAM.") : state("bad", "Not found. Plug in the ECAM: it's found by itself.")),
+    ...(e.enabled ? [
+      field("Backlight", pct("ecam_backlight", e.backlight, "ecam:backlight"), "The lettering and EMER CANC."),
+      field("Lit key lamps", pct("ecam_lamp_level", e.lamp_level, "ecam:lamp_level")),
+      el("span", { className: "name" }, "When each key lamp is lit"),
+      el("p", { className: "hint" }, "Each system key has a lamp. Out of the box they follow Star Citizen's caution lights: ENG thrusters, BLEED coolers, "
+        + "PRESS shields, ELEC power, HYD weapons, APU quantum drive, COND radar, F/CTL proximity, STS missile; FUEL is hydrogen under 20%, "
+        + "DOOR doors open, WHEEL gear down, the left CLR any warning and the right CLR any caution. The lamps go out when the app closes."),
+      ...(e.lamps || []).map(lampRow),
+      el("span", { className: "name" }, "Keys that send a keybind"),
+      el("p", { className: "hint" }, "The ECAM's keys are also an ordinary game controller, so you can bind them in Star Citizen instead, by the button "
+        + "number shown here. Don't do both for one key. A keybind here is sent only while the game is the window in front."),
+      ...binds("ecam", e.keys || [], (d.ecam_keys || []).map(([n]) => [n, ecamName(n)]), ecamName, e.last_key),
+    ] : []));
+
   return [head, el("p", { className: "hint" }, "The MFD app runs these panels (MFD 1 does), so these settings are used and saved straight away. "
-    + "When the app closes, it clears the MCDU's screen and the UFC's glass, which would otherwise keep showing the last thing sent."), mcdu, ufc];
+    + "When the app closes, it clears the MCDU's screen and the UFC's glass, which would otherwise keep showing the last thing sent."), mcdu, ufc, ecam];
 }
 
 // ---- the MCDU and the UFC + HUD panel, drawn as they look, beside their settings ----------------------------
@@ -2595,6 +2635,14 @@ const HUD_PARTS = [
   { title: "CRS", positions: [[83, "‹"], [82, "•"], [81, "›"]] },
 ];
 
+// The ECAM control panel: its rows as on the panel (button number, label; 0 is an empty place), and which have a lamp.
+const ECAM_ROWS = [[[1, ""], [2, "T.O CONFIG"], [3, ""], [0, ""], [4, "EMER CANC"], [0, ""]],
+  [[5, "ENG"], [6, "BLEED"], [7, "PRESS"], [8, "ELEC"], [9, "HYD"], [10, "FUEL"]],
+  [[11, "APU"], [12, "COND"], [13, "DOOR"], [14, "WHEEL"], [15, "F/CTL"], [16, "ALL"]],
+  [[17, "CLR"], [18, ""], [19, "STS"], [20, "RCL"], [21, ""], [22, "CLR"]]];
+const ECAM_LAMPS = { 5: "ENG", 6: "BLEED", 7: "PRESS", 8: "ELEC", 9: "HYD", 10: "FUEL", 11: "APU", 12: "COND", 13: "DOOR",
+  14: "WHEEL", 15: "F_CTL", 17: "CLR_L", 19: "STS", 22: "CLR_R" };
+
 let facesBuilt = false;
 
 /** Briefly mark a setting the faces sent you to. */
@@ -2622,6 +2670,13 @@ function deskGoToField(name) {
   draw();
   const target = $("pane").querySelector(`[data-name="${CSS.escape(name)}"]`);
   flash(target?.closest(".ufc-window") || target?.closest(".field") || target);
+}
+
+/** Go to an ECAM lamp's setting. */
+function deskGoToLamp(id) {
+  tab = "desk";
+  draw();
+  flash($("pane").querySelector(`[data-lamp="${CSS.escape(id)}"]`));
 }
 
 function buildDeskFaces() {
@@ -2679,9 +2734,23 @@ function buildDeskFaces() {
     el("div", { className: "hud-parts" }, ...HUD_PARTS.map((p) => (p.knob ? knob(p.knob, p.title)
       : el("div", { className: "switch-group" }, el("span", { className: "knob-name" }, p.title || " "),
         el("div", { className: "positions" }, ...p.positions.map(([n, t]) => key("ufc", n, t))))))));
+  // the ECAM: four rows of keys, the system keys with their lamp on top (click it to choose when it's lit)
+  const ecamKey = ([n, label]) => {
+    if (!n) return el("span", { className: "ecam-gap" });
+    if (!label) return key("ecam", n, "", "blank");
+    const lamp = ECAM_LAMPS[n];
+    const k = key("ecam", n, lamp ? [el("span", {
+      className: "ecam-lamp", data: { lamp }, title: "Click to choose when it's lit",
+      on: { click: (ev) => { ev.stopPropagation(); deskGoToLamp(lamp); } },
+    }), label] : label, n === 4 ? "emer" : "");
+    return k;
+  };
+  const ecamFace = el("figure", { className: "face ecam-face", id: "ecam-face" },
+    el("figcaption", {}, "ECAM"),
+    el("div", { className: "ecam-keys" }, ...ECAM_ROWS.flat().map(ecamKey)));
   $("desk-space").replaceChildren(
-    el("p", { className: "hint" }, "Your MCDU and UFC as they are now. Click a key to give it a keybind, a window to choose what it shows, or a knob to give it a job."),
-    el("div", { className: "faces" }, mcdu, el("div", { className: "faces-right" }, ufc, hud)));
+    el("p", { className: "hint" }, "Your MCDU, UFC and ECAM as they are now. Click a key to give it a keybind, a window or a lamp to choose what it shows, or a knob to give it a job."),
+    el("div", { className: "faces" }, mcdu, el("div", { className: "faces-right" }, ufc, hud, ecamFace)));
   facesBuilt = true;
 }
 
@@ -2701,6 +2770,14 @@ function showDeskFaces() {
   state($("mcdu-face"), m.enabled, m.connected);
   state($("ufc-face"), u.enabled, u.connected);
   state($("hud-face"), u.enabled, u.connected);
+  const ec = d?.ecam ?? {};
+  state($("ecam-face"), ec.enabled, ec.connected);
+  const lampsOn = new Map((ec.lamps || []).map((l) => [l.key, l]));
+  for (const node of $("ecam-face").querySelectorAll(".ecam-lamp")) {
+    const l = lampsOn.get(node.dataset.lamp);
+    node.classList.toggle("lit", Boolean(l?.on));
+    node.title = l ? `Lamp: ${(d.ecam_choices || []).find(([k]) => k === l.choice)?.[1] ?? l.choice}. Click to change it.` : "";
+  }
   // the screen: each row in runs of one color and size
   const rows = m.screen || [];
   $("mcdu-screen").replaceChildren(...Array.from({ length: 14 }, (_, r) => {
@@ -2719,15 +2796,18 @@ function showDeskFaces() {
   for (const lamp of $("mcdu-face").querySelectorAll(".lamp")) lamp.classList.toggle("lit", (m.lit || []).includes(lamp.dataset.lamp));
   // keys: which have a keybind, and the last one pressed
   const bound = { mcdu: new Map((m.keys || []).map(([k, , pretty]) => [String(k), pretty])),
-    ufc: new Map((u.keys || []).map(([k, , pretty]) => [String(k), pretty])) };
-  const last = { mcdu: m.last_key ?? null, ufc: u.last_button ?? null };
+    ufc: new Map((u.keys || []).map(([k, , pretty]) => [String(k), pretty])),
+    ecam: new Map((ec.keys || []).map(([k, , pretty]) => [String(k), pretty])) };
+  const last = { mcdu: m.last_key ?? null, ufc: u.last_button ?? null, ecam: ec.last_key ?? null };
+  const ecamNames = new Map((d?.ecam_keys || []).map(([n, , label]) => [n, label]));
   const ufcNames = new Map((d?.ufc_buttons || []).map(([n, t]) => [n, t]));
   for (const node of $("desk-space").querySelectorAll(".fkey")) {
     const { panel, key } = node.dataset;
     const keys = bound[panel].get(key);
     node.classList.toggle("own", Boolean(keys));
     node.classList.toggle("last", last[panel] !== null && String(last[panel]) === key);
-    const name = panel === "mcdu" ? MCDU_LABEL[key] || key : ufcNames.get(key) ?? `Button ${key}`;
+    const name = panel === "mcdu" ? MCDU_LABEL[key] || key
+      : panel === "ecam" ? `${ecamNames.get(key) ?? "Button"} (${key})` : ufcNames.get(key) ?? `Button ${key}`;
     const usual = panel === "mcdu" ? MCDU_USUAL[key] : null;
     const does = keys ? `sends ${keys}` : usual ? `${usual}, no keybind` : "no keybind";
     node.title = `${name}: ${does}. Click to ${keys ? "change it" : "give it one"}.`;

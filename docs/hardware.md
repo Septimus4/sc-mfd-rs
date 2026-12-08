@@ -11,12 +11,13 @@ The WinWing (WINCTRL) panels SC MFD drives, how it finds them, and what it sends
 | 32 MCDU (CAPTAIN / OBSERVER / CO-PILOT) | `BB36` / `BB3A` / `BB3E` (part `0xBB32`) | a 24x14 text screen with a font uploaded at start, 74 keys, lamps |
 | CarrierAce UFC 2 + HUD control panel | `BBDE` (UFC part `0xBBD0`, HUD part `0xBE0E`) | a segment glass, 54 buttons, 7 knobs, key lights, glass backlight, HUD panel lights |
 | CarrierAce UFC (first model) + HUD | `BEDE` (UFC part `0xBED0`) | as the UFC 2 |
+| 32 ECAM | `BB70` (part `0xBB70`) | 22 keys (a game controller), a lamp on 14 of them, backlight |
 
 Each panel is found by its USB ids, and found again when it's plugged back in (the tray's hidden window hears Windows
 say a device came or went; without it, the app looks every few seconds). Run `SC-MFD.exe --list` to see what it
 finds.
 
-Not driven yet: the Airbus FCU, EFIS and ECAM, and the F/A-18 PTO 2 (see below). The Orion throttle and the rudder pedals are left to Star Citizen.
+Not driven yet: the Airbus FCU and EFIS, and the F/A-18 PTO 2 (see below). The Orion throttle and the rudder pedals are left to Star Citizen.
 
 ## What is sent to a panel
 
@@ -28,9 +29,11 @@ fixed list, checked in code just before anything is written:
 | MFD | the lamp command (SET_LEDX, `0x49` on report `0x02`), for the button lights; to the screen (DDC/CI), only its power mode (VCP `0xD6`) and backlight (VCP `0x10`) |
 | MCDU | screen reports (`0xF0`, `0xF2`) and the lamp command |
 | UFC + HUD | the lamp command and the glass command (SET_LCDS, `0x4C`) |
+| ECAM | the lamp command |
 
 Anything else is refused and logged (`refused to send ...`). The tests check these guards: `hid::tests`,
-`mcdu::tests::only_lamps_and_screen_reports_go_out`, `ufc::tests::only_lamps_and_the_glass_are_built`. The protocol
+`mcdu::tests::only_lamps_and_screen_reports_go_out`, `ufc::tests::only_lamps_and_the_glass_are_built`,
+`ecam::tests::only_lamp_commands_are_built`. The protocol
 notes, and where they came from, are in [DESIGN.md](DESIGN.md) (section 4) and
 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).
 
@@ -76,9 +79,16 @@ The glass is a segment display: 2 letters and 7 digits for the scratchpad, five 
 cue each, and two 2-digit COMM windows. The segment map (`assets/ufc/ufc1.json`) matches the one WinWing's SimAppPro
 uses. Letters look a little short (A, N, R, T) because the glass has no corner segments; that's the hardware.
 
-## Next: Airbus FCU, EFIS and ECAM, and the F/A-18 PTO 2
+## The ECAM
 
-Not driven yet. These notes come from two open-source drivers, read but not run here:
+Its keys, as Windows numbers them (checked on the panel): 1 blank, 2 T.O CONFIG, 3 blank, 4 EMER CANC, 5 ENG, 6 BLEED,
+7 PRESS, 8 ELEC, 9 HYD, 10 FUEL, 11 APU, 12 COND, 13 DOOR, 14 WHEEL, 15 F/CTL, 16 ALL, 17 CLR (left), 18 blank,
+19 STS, 20 RCL, 21 blank, 22 CLR (right). Its lamps are in the table below. To check them on your own panel, with the
+app closed: `cargo test --release ecam_key_capture -- --ignored --nocapture` (read only) and `ecam_lamp_check`.
+
+## Next: Airbus FCU and EFIS, and the F/A-18 PTO 2
+
+Not driven yet (the ECAM's notes are kept here too). These notes come from two open-source drivers, read but not run here:
 [rswilem/winctrl-xplane-plugin](https://github.com/rswilem/winctrl-xplane-plugin) (GPL-3.0, like this app) for the
 FCU, EFIS and ECAM, and [ExoLightFR/PTO2-for-BMS](https://github.com/ExoLightFR/PTO2-for-BMS) (MIT) for the PTO 2.
 Nothing here gets written to a panel until it has been checked on the real one, with one command at a time.

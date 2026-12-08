@@ -52,7 +52,7 @@ What's on its tabs:
 | Keys | what every button on the panel sends, to check against your keybinds in Star Citizen |
 | Widgets, Style, Colors | the ship page's widgets, the fonts, the colours |
 | Groups | which buttons belong together, on each side |
-| MCDU & UFC | the MCDU and the UFC + HUD panel, drawn as they are now: what they show, their lights, knobs and keybinds |
+| MCDU & UFC | the MCDU, the UFC + HUD panel and the ECAM, drawn as they are now: what they show, their lights, knobs and keybinds |
 | Settings | setup checks (telemetry, keys), screens, power, sounds, start with Windows |
 
 The preview on the left is the real thing: the same drawing code as the MFD. **Show on MFD** puts what you're editing
@@ -116,8 +116,7 @@ With two, MFD 1 is FLIGHT and MFD 2 SYSTEMS; past three, the others start like a
 `"focus"` (`general`, `flight`, `systems` or `combat`) in that MFD's `config.json` and only used the first time, before
 its panels exist: an MFD you've already set up keeps its panels, and can add the others from the Panels tab.
 
-Not done yet (see [DESIGN.md](DESIGN.md)): a tray menu for MFD 2 and up, Show on MFD for any MFD but the first, and
-the ECAM.
+Not done yet (see [DESIGN.md](DESIGN.md)): a tray menu for MFD 2 and up, and Show on MFD for any MFD but the first.
 
 ## Brightness and lights
 
@@ -208,6 +207,27 @@ The same settings in `config.json` (the tab writes this for you):
 ```
 
 The glass is cleared when the app closes; the backlights stay as they were.
+
+### The ECAM
+
+The WinWing 32 ECAM control panel is found by itself too, and set in its own section of the same tab. Out of the box
+its key lamps are a caution panel for Star Citizen:
+
+| Lamp | Lit when |
+|---|---|
+| ENG, BLEED, PRESS, ELEC, HYD | the thrusters, coolers, shields, power or weapons caution light is on |
+| APU, COND, F/CTL, STS | the quantum drive, radar, proximity or missile caution light is on |
+| FUEL | hydrogen is under 20% |
+| DOOR, WHEEL | the doors are open, the gear is down |
+| CLR (left), CLR (right) | any warning light, any caution light |
+
+Each lamp can follow any other choice (the UFC option windows' states, quantum fuel low, a weapon without power) or a
+test of your own. Any of its 22 keys, the four blank ones included, can send a keybind; they're also an ordinary game
+controller, so you can bind them in Star Citizen instead. The key lamps go out when the app closes; the backlight stays.
+
+```json
+"ecam": { "enabled": true, "backlight": 60, "lamp_level": 80, "lamps": { "FUEL": "quantum_low" }, "keys": { "16": "lalt+n" } }
+```
 
 ### Your own windows
 

@@ -15,6 +15,7 @@ the exe.
 | CarrierAce MFD (up to eight; the left, centre and right parts) | Star Citizen pages on its screen; its 20 buttons send your keybinds; its knobs set brightness, as on the F/A-18 |
 | WINCTRL 32 MCDU | ship, flight, nav, systems and game pages on its text screen, Airbus style; its keys can send keybinds |
 | CarrierAce UFC (2) + HUD panel | speed, altitude, gear, power and more on its segment glass, or anything you write from the game's signals; its buttons can send keybinds |
+| WINCTRL 32 ECAM | Star Citizen's caution lights on its key lamps (or any state you choose); its keys can send keybinds |
 
 ## Getting it
 

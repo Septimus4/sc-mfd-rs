@@ -114,5 +114,19 @@
         {"id": "weapons_ready", "title": "Weapons ready to fire", "value": "weapons.ready"}
       ]
     }
+  },
+  "ecam": {
+    "lamps": {
+      "default": ["caution:THR", "caution:COOL", "caution:SHLD", "caution:PWR", "caution:WPN", "fuel_low", "caution:QTM", "caution:RADR", "doors", "gear", "caution:PROX", "warnings", "caution:MISL", "cautions"],
+      "choices": [
+        {"id": "none", "title": "Never lit"},
+        {"id": "caution:*", "title": "The * caution light is on", "lit": "left(caution.*, 3) == \"MIN\" or left(caution.*, 3) == \"MAJ\""},
+        {"id": "warnings", "title": "Any warning light (MAJOR) is on", "lit": "warnings > 0"},
+        {"id": "cautions", "title": "Any caution light (MINOR) is on", "lit": "cautions > 0"},
+        {"id": "fuel_low", "title": "Hydrogen fuel under 20%", "lit": "ship.hydrogen < 20"},
+        {"id": "quantum_low", "title": "Quantum fuel under 20%", "lit": "ship.quantum_fuel < 20"},
+        {"id": "guns_down", "title": "A weapon has no power", "lit": "weapons.powered < weapons.count"}
+      ]
+    }
   }
 }

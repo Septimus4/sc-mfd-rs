@@ -660,6 +660,15 @@ body.desk-view .mfd-space, body.desk-view .situations, body.desk-view .stage-bar
 .hud-parts { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: flex-end; }
 .switch-group { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 
+/* the ECAM: six keys a row, each system key with its three-bar lamp */
+.ecam-keys { display: grid; grid-template-columns: repeat(6, 1fr); gap: 7px; }
+.ecam-keys .fkey { height: 40px; display: flex; flex-direction: column; justify-content: center; gap: 3px; font-size: 10.5px; color: #ffb45a; }
+.ecam-keys .fkey.emer { background: linear-gradient(#a3302b, #6e1d1a); border-color: #d9a3a0; color: #ffd8cf; }
+.ecam-lamp { width: 60%; height: 7px; border-radius: 2px; cursor: pointer;
+  background: repeating-linear-gradient(#6b5a40 0 2px, transparent 2px 3px); }
+.ecam-lamp:hover { outline: 1px solid #ffb45a; }
+.ecam-lamp.lit { background: repeating-linear-gradient(#ffb347 0 2px, transparent 2px 3px); box-shadow: 0 0 6px #ffb34788; }
+
 /* a setting the faces sent you to */
 .flash { animation: flash 1.2s ease-out; border-radius: 8px; }
 @keyframes flash { from { background: #2c4860; } to { background: transparent; } }

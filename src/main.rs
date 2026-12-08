@@ -27,6 +27,7 @@ mod config;
 mod core;
 mod crt;
 mod desk;
+mod ecam;
 mod editor;
 mod effects;
 mod expr;
