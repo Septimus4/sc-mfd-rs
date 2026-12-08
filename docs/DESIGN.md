@@ -308,6 +308,7 @@ are driven since v0.2; the rest is the list to look into, roughly by value:
 |---|---|---|---|
 | 32 MCDU (captain) | 4098:BB36 | a character screen, a keypad, line-select keys, backlight | a text page per situation: quantum route and fuel, contract notes, server and hangar times; line-select keys as buttons |
 | 32 ECAM | 4098:BB70 | buttons with lights | done: caution lights on its key lamps (src/ecam.rs), keybinds on its keys; still to do, a press to go to that page on an MFD |
+| 32 FCU + EFIS | 4098:BB10 / BC1D / BC1E / BA01 | segment glass, lamps, keys and knobs | written (src/fcu.rs) from rswilem/winctrl-xplane-plugin's notes, not yet checked on one: four numbers on its glass, one on each EFIS, states on the lamps, keybinds; off until switched on |
 | CarrierAce UFC 2 + HUD panel | 4098:BBDE | small segment displays, buttons, lights | done (§4.7): a readout, five states, two counts, lights, keybinds |
 | Orion Throttle Base II | 4098:BE62 | lights on the base | lights follow master mode or alerts |
 
@@ -363,7 +364,7 @@ answers the editor). The protocol and segment map are dcs-signal-converter's; se
   only changes count. A button bound in "ufc"."keys" (by number) sends its keybind while the game is in front.
 - **What it shows.** Each window is a binding (section 11): one of the Star Citizen pack's choices, or the user's own
   expression over signals (`ufc_pages::Binding`). Rebuilt four times a second from `signals::star_citizen`.
-- **Editor.** The MCDU & UFC tab sends `mcdu:` / `ufc:` commands through the app mirror (enable, levels, page,
+- **Editor.** The Cockpit tab sends `mcdu:` / `ufc:` / `ecam:` / `fcu:` commands through the app mirror (enable, levels, page,
   scratchpad, options, COMM, bind); the app checks, saves `config.json` and applies them at once. It reads back
   the panels' state, the choices (including the power switches and IFCS modes the game reports) and the last key or
   button pressed, so a keybind can be added by pressing the button.

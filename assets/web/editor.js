@@ -2151,7 +2151,7 @@ async function followApp() {
         showSetup();
         showDeskFaces();
         if (mode === "edit" && tab === "settings") draw();
-        // not while you're choosing something on the MCDU & UFC tab: it's drawn again once you're done
+        // not while you're choosing something on the Cockpit tab: it's drawn again once you're done
         // only when its own part has changed: the rest of what the app says changes every second
         const desk = app?.settings ? JSON.stringify(app.settings.desk ?? null) : String(Boolean(app));
         if (mode === "edit" && tab === "desk" && desk !== deskShown) {
@@ -2386,8 +2386,8 @@ function settingsPane() {
 }
 
 // ---- the MCDU and the UFC + HUD panel: the MFD app runs them, so their settings are the app's, used and saved straight away
-const deskNew = { mcdu: "", ufc: "", ecam: "" };          // the key or button a new keybind is for
-let deskShown = null;                            // what the MCDU & UFC tab was last drawn from
+const deskNew = { mcdu: "", ufc: "", ecam: "", fcu: "" };          // the key or button a new keybind is for
+let deskShown = null;                            // what the Cockpit tab was last drawn from
 let deskSignalsOpen = false;                     // is the list of signals open?
 
 /** JSON with only ASCII in it: settings reach the app in a header. */
@@ -2407,7 +2407,7 @@ function deskSet(command) {
 }
 
 function deskPane() {
-  const head = el("div", { className: "head" }, el("h2", {}, "MCDU, UFC & ECAM"));
+  const head = el("div", { className: "head" }, el("h2", {}, "MCDU, UFC, ECAM & FCU"));
   const s = app?.settings;
   if (!s) {
     return [head, el("p", { className: "hint" }, app ? "Start the MFD app: these panels are its own, so their settings appear here once it's running."
@@ -2586,7 +2586,78 @@ function deskPane() {
     ] : []));
 
   return [head, el("p", { className: "hint" }, "The MFD app runs these panels (MFD 1 does), so these settings are used and saved straight away. "
-    + "When the app closes, it clears the MCDU's screen and the UFC's glass, which would otherwise keep showing the last thing sent."), mcdu, ufc, ecam];
+    + "When the app closes, it clears the MCDU's screen and the UFC's glass, which would otherwise keep showing the last thing sent."), mcdu, ufc, ecam, fcuSection()];
+
+  // the FCU and its EFIS panels: four windows and two, their button lamps, their keys
+  function fcuSection() {
+    const f = d.fcu || { enabled: false };
+    const numberRow = (w) => {
+      const list = [...d.fcu_numbers];
+      if (w.choice !== "custom" && !list.some(([k]) => k === w.choice)) list.push([w.choice, w.choice]);
+      list.push(["custom", "Your own\u2026"]);
+      const send = (b) => deskSet(`fcu:${w.key}=${asciiJson(b)}`);
+      const chooser = select(list, w.choice, (v) => (v === "custom" ? send({ value: w.value }) : deskSet(`fcu:${w.key}=${v}`)), `fcu_${w.key}`);
+      const rows = [field(`${w.title} (${w.places} digits)`, chooser, `Shows now: ${w.shows || "\u2014"}`)];
+      if (w.choice === "custom") {
+        rows.push(field("Shows", el("input", {
+          type: "text", value: w.value, maxLength: 200, placeholder: "round(ship.speed)", spellcheck: false, autocomplete: "off",
+          data: { name: `fcu_${w.key}_value` }, on: { change: (ev) => send({ value: ev.target.value }) },
+        }), "A number (rounded, sign left out) or a few letters and digits. \u201c-\u201d while a signal it reads is missing."));
+        if (w.error) rows.push(el("p", { className: "error" }, `Can't be read: ${w.error}.`));
+        if (w.unknown.length) rows.push(el("p", { className: "error" }, `${w.unknown.join(", ")}: not in ${d.game.name}'s signals (a typo?).`));
+      }
+      return el("div", { className: "ufc-window", data: { window: `fcu_${w.key}` } }, ...rows);
+    };
+    const lampRow = (l) => {
+      const list = [...d.fcu_lamp_choices];
+      if (l.choice !== "custom" && !list.some(([k]) => k === l.choice)) list.push([l.choice, l.choice]);
+      list.push(["custom", "Your own\u2026"]);
+      const send = (b) => deskSet(`fcu:lamp_${l.key}=${asciiJson(b)}`);
+      const chooser = select(list, l.choice, (v) => (v === "custom" ? send({ lit: l.lit }) : deskSet(`fcu:lamp_${l.key}=${v}`)), `fcu_lamp_${l.key}`);
+      const rows = [field(l.title, chooser, l.on ? "Lit now." : "Out now.")];
+      if (l.choice === "custom") {
+        rows.push(field("Lit when", el("input", {
+          type: "text", value: l.lit, maxLength: 200, placeholder: "ifcs.CPLD", spellcheck: false, autocomplete: "off",
+          data: { name: `fcu_lamp_${l.key}_lit` }, on: { change: (ev) => send({ lit: ev.target.value }) },
+        }), "A signal that's on/off, or a test: power.SHLD, ship.speed > 200."));
+        if (l.error) rows.push(el("p", { className: "error" }, `Can't be read: ${l.error}.`));
+        if (l.unknown.length) rows.push(el("p", { className: "error" }, `${l.unknown.join(", ")}: not in ${d.game.name}'s signals (a typo?).`));
+      }
+      return el("div", { className: "ufc-window", data: { lamp: l.key } }, ...rows);
+    };
+    const fcuName = (k) => {
+      const x = (d.fcu_keys || []).find(([n]) => n === String(k));
+      return x ? `${x[1]} (${k})` : `Button ${k}`;
+    };
+    const efis = f.efis || [false, false];
+    // with an FCU connected, only the EFIS panels it has
+    const here = (key) => {
+      if (!f.connected) return true;
+      if (key === "baro_l" || key.startsWith("L_")) return efis[0];
+      if (key === "baro_r" || key.startsWith("R_")) return efis[1];
+      return true;
+    };
+    return section("FCU and EFIS",
+      onOff("fcu_enabled", "Use the FCU: Star Citizen numbers on its glass and the EFIS's, states on their button lamps, and their keys", f.enabled, "fcu:enabled"),
+      f.enabled && (f.connected ? state("good", `Connected: ${f.connected}.`) : state("bad", "Not found. Plug in the FCU: it's found by itself, with or without its EFIS panels.")),
+      !f.enabled && el("p", { className: "hint" }, "New: its glass and lamps are from notes on the protocol, not yet checked on a real FCU."),
+      ...(f.enabled ? [
+        field("Backlight", pct("fcu_backlight", f.backlight, "fcu:backlight")),
+        field("Glass brightness", pct("fcu_brightness", f.brightness, "fcu:brightness")),
+        field("Lit button lamps", pct("fcu_lamp_level", f.lamp_level, "fcu:lamp_level")),
+        el("span", { className: "name" }, "What the glass shows"),
+        el("p", { className: "hint" }, "SPD has three digits: past 999 m/s it shows km/s (1.23) with MACH lit. ALT has five: past 99,999 m it shows km. "
+          + "V/S shows its sign. Each EFIS has four digits."),
+        ...(f.windows || []).filter((w) => here(w.key)).map(numberRow),
+        el("span", { className: "name" }, "When each button lamp is lit"),
+        ...(f.lamps || []).filter((l) => here(l.key)).map(lampRow),
+        el("span", { className: "name" }, "Keys that send a keybind"),
+        el("p", { className: "hint" }, "Each knob is four keys: turned left, turned right, pushed, pulled; a turn sends its keybind once per click. "
+          + "The FCU's keys are also an ordinary game controller, so you can bind them in Star Citizen instead. A keybind here is sent only while "
+          + "the game is the window in front."),
+        ...binds("fcu", f.keys || [], (d.fcu_keys || []).map(([n]) => [n, fcuName(n)]), fcuName, f.last_key),
+      ] : []));
+  }
 }
 
 // ---- the MCDU and the UFC + HUD panel, drawn as they look, beside their settings ----------------------------
@@ -2642,6 +2713,11 @@ const ECAM_ROWS = [[[1, ""], [2, "T.O CONFIG"], [3, ""], [0, ""], [4, "EMER CANC
   [[17, "CLR"], [18, ""], [19, "STS"], [20, "RCL"], [21, ""], [22, "CLR"]]];
 const ECAM_LAMPS = { 5: "ENG", 6: "BLEED", 7: "PRESS", 8: "ELEC", 9: "HYD", 10: "FUEL", 11: "APU", 12: "COND", 13: "DOOR",
   14: "WHEEL", 15: "F_CTL", 17: "CLR_L", 19: "STS", 22: "CLR_R" };
+
+// The FCU: its keys by number, and the lamp on each button that has one.
+const FCU_LAMP_OF = { 2: "LOC", 4: "AP1", 5: "AP2", 6: "ATHR", 7: "EXPED", 9: "APPR",
+  33: "L_FD", 34: "L_LS", 35: "L_CSTR", 36: "L_WPT", 37: "L_VORD", 38: "L_NDB", 39: "L_ARPT",
+  65: "R_FD", 66: "R_LS", 67: "R_CSTR", 68: "R_WPT", 69: "R_VORD", 70: "R_NDB", 71: "R_ARPT" };
 
 let facesBuilt = false;
 
@@ -2745,12 +2821,60 @@ function buildDeskFaces() {
     }), label] : label, n === 4 ? "emer" : "");
     return k;
   };
+  // the FCU: its glass over four knobs (turn left, push, pull, turn right) and its buttons; each EFIS beside it
+  const fkey = (n, label, cls = "") => {
+    const lamp = FCU_LAMP_OF[n];
+    return key("fcu", n, lamp ? [el("span", {
+      className: "fcu-lamp", data: { lamp }, title: "Click to choose when it's lit",
+      on: { click: (ev) => { ev.stopPropagation(); deskGoToLamp(lamp); } },
+    }), label] : label, cls);
+  };
+  const fwin = (k, cls = "") => el("button", {
+    type: "button", className: `glass-window fcu-window ${cls}`.trim(), data: { window: `fcu_${k}` },
+    on: { click: () => deskGoToField(`fcu_${k}`) },
+  }, el("span", { className: "glass-text" }, ""));
+  const fknob = (title, [left, push, pull, right]) => el("div", { className: "fcu-knob" },
+    el("span", { className: "knob-name" }, title),
+    el("div", { className: "fcu-knob-keys" }, key("fcu", left, "\u2039"), key("fcu", push, "PUSH"), key("fcu", pull, "PULL"), key("fcu", right, "\u203a")));
+  const fcuFace = el("figure", { className: "face fcu-face", id: "fcu-face" },
+    el("figcaption", {}, "FCU"),
+    el("div", { className: "fcu-glass" },
+      el("label", {}, "SPD", fwin("spd")), el("label", {}, "HDG", fwin("hdg")),
+      el("label", {}, "ALT", fwin("alt", "wide")), el("label", {}, "V/S", fwin("vs"))),
+    el("div", { className: "fcu-controls" },
+      el("div", { className: "fcu-col" }, fkey(1, "SPD MACH"), fknob("SPD", [10, 12, 13, 11]), fkey(2, "LOC")),
+      el("div", { className: "fcu-col" }, fkey(3, "HDG V/S TRK FPA"), fknob("HDG", [14, 16, 17, 15]),
+        el("div", { className: "fcu-row" }, fkey(4, "AP1"), fkey(5, "AP2")), fkey(6, "A/THR")),
+      el("div", { className: "fcu-col" }, el("div", { className: "positions" }, key("fcu", 26, "100"), key("fcu", 27, "1000")),
+        fknob("ALT", [18, 20, 21, 19]), fkey(7, "EXPED"), fkey(8, "METRIC ALT")),
+      el("div", { className: "fcu-col" }, fknob("V/S", [22, 24, 25, 23]), fkey(9, "APPR"))));
+  // an EFIS: base 32 (left) or 64 (right); the ADF/VOR switches run the other way on the right
+  const efisFace = (side) => {
+    const b = side ? 64 : 32;
+    const sw = side ? [[b + 27, b + 26, b + 25], [b + 30, b + 29, b + 28]] : [[b + 25, b + 26, b + 27], [b + 28, b + 29, b + 30]];
+    return el("figure", { className: "face efis-face", id: `efis-face-${side}` },
+      el("figcaption", {}, side ? "EFIS (right)" : "EFIS (left)"),
+      el("div", { className: "efis-top" }, fkey(b + 7, "ARPT"), fkey(b + 6, "NDB"), fkey(b + 5, "VOR.D"), fkey(b + 4, "WPT"), fkey(b + 3, "CSTR")),
+      el("div", { className: "efis-mid" },
+        el("div", { className: "switch-group" }, el("span", { className: "knob-name" }, "RANGE"),
+          el("div", { className: "positions" }, ...[10, 20, 40, 80, 160, 320].map((r, i) => key("fcu", b + 19 + i, String(r))))),
+        el("div", { className: "switch-group" }, el("span", { className: "knob-name" }, "MODE"),
+          el("div", { className: "positions" }, ...["LS", "VOR", "NAV", "ARC", "PLAN"].map((m, i) => key("fcu", b + 14 + i, m))))),
+      el("div", { className: "efis-mid" },
+        ...[1, 2].map((n) => el("div", { className: "switch-group" }, el("span", { className: "knob-name" }, String(n)),
+          el("div", { className: "positions" }, key("fcu", sw[n - 1][0], "ADF"), key("fcu", sw[n - 1][1], "OFF"), key("fcu", sw[n - 1][2], "VOR")))),
+        el("div", { className: "efis-baro" }, fwin(side ? "baro_r" : "baro_l"),
+          el("div", { className: "positions" }, key("fcu", b + 12, "inHg"), key("fcu", b + 13, "hPa")))),
+      el("div", { className: "efis-mid" }, fknob("BARO", [b + 10, b + 8, b + 9, b + 11]),
+        el("div", { className: "fcu-row" }, fkey(b + 2, "LS"), fkey(b + 1, "FD"))));
+  };
   const ecamFace = el("figure", { className: "face ecam-face", id: "ecam-face" },
     el("figcaption", {}, "ECAM"),
     el("div", { className: "ecam-keys" }, ...ECAM_ROWS.flat().map(ecamKey)));
   $("desk-space").replaceChildren(
-    el("p", { className: "hint" }, "Your MCDU, UFC and ECAM as they are now. Click a key to give it a keybind, a window or a lamp to choose what it shows, or a knob to give it a job."),
-    el("div", { className: "faces" }, mcdu, el("div", { className: "faces-right" }, ufc, hud, ecamFace)));
+    el("p", { className: "hint" }, "Your MCDU, UFC, ECAM and FCU as they are now. Click a key to give it a keybind, a window or a lamp to choose what it shows, or a knob to give it a job."),
+    el("div", { className: "faces" }, mcdu, el("div", { className: "faces-right" }, ufc, hud, ecamFace)),
+    el("div", { className: "faces" }, efisFace(0), fcuFace, efisFace(1)));
   facesBuilt = true;
 }
 
@@ -2772,6 +2896,23 @@ function showDeskFaces() {
   state($("hud-face"), u.enabled, u.connected);
   const ec = d?.ecam ?? {};
   state($("ecam-face"), ec.enabled, ec.connected);
+  const fc = d?.fcu ?? {};
+  const efisHere = fc.efis || [false, false];
+  state($("fcu-face"), fc.enabled, fc.connected);
+  for (const side of [0, 1]) state($(`efis-face-${side}`), fc.enabled, fc.connected && efisHere[side]);
+  const fwins = new Map((fc.windows || []).map((w) => [`fcu_${w.key}`, w]));
+  for (const node of $("desk-space").querySelectorAll(".fcu-window")) {
+    const w = fwins.get(node.dataset.window);
+    const text = w ? (w.dot ? `${w.shows.slice(0, 1)}.${w.shows.slice(1)}` : w.shows) : "";
+    node.querySelector(".glass-text").textContent = text;
+    node.title = w ? `${w.title}. Click to choose what it shows.` : "";
+  }
+  const flamps = new Map((fc.lamps || []).map((l) => [l.key, l]));
+  for (const node of $("desk-space").querySelectorAll(".fcu-lamp")) {
+    const l = flamps.get(node.dataset.lamp);
+    node.classList.toggle("lit", Boolean(l?.on));
+    node.title = l ? `Lamp: ${(d.fcu_lamp_choices || []).find(([k]) => k === l.choice)?.[1] ?? l.choice}. Click to change it.` : "";
+  }
   const lampsOn = new Map((ec.lamps || []).map((l) => [l.key, l]));
   for (const node of $("ecam-face").querySelectorAll(".ecam-lamp")) {
     const l = lampsOn.get(node.dataset.lamp);
@@ -2797,8 +2938,10 @@ function showDeskFaces() {
   // keys: which have a keybind, and the last one pressed
   const bound = { mcdu: new Map((m.keys || []).map(([k, , pretty]) => [String(k), pretty])),
     ufc: new Map((u.keys || []).map(([k, , pretty]) => [String(k), pretty])),
-    ecam: new Map((ec.keys || []).map(([k, , pretty]) => [String(k), pretty])) };
-  const last = { mcdu: m.last_key ?? null, ufc: u.last_button ?? null, ecam: ec.last_key ?? null };
+    ecam: new Map((ec.keys || []).map(([k, , pretty]) => [String(k), pretty])),
+    fcu: new Map((fc.keys || []).map(([k, , pretty]) => [String(k), pretty])) };
+  const last = { mcdu: m.last_key ?? null, ufc: u.last_button ?? null, ecam: ec.last_key ?? null, fcu: fc.last_key ?? null };
+  const fcuNames = new Map((d?.fcu_keys || []).map(([n, label]) => [n, label]));
   const ecamNames = new Map((d?.ecam_keys || []).map(([n, , label]) => [n, label]));
   const ufcNames = new Map((d?.ufc_buttons || []).map(([n, t]) => [n, t]));
   for (const node of $("desk-space").querySelectorAll(".fkey")) {
@@ -2807,7 +2950,8 @@ function showDeskFaces() {
     node.classList.toggle("own", Boolean(keys));
     node.classList.toggle("last", last[panel] !== null && String(last[panel]) === key);
     const name = panel === "mcdu" ? MCDU_LABEL[key] || key
-      : panel === "ecam" ? `${ecamNames.get(key) ?? "Button"} (${key})` : ufcNames.get(key) ?? `Button ${key}`;
+      : panel === "ecam" ? `${ecamNames.get(key) ?? "Button"} (${key})`
+      : panel === "fcu" ? `${fcuNames.get(key) ?? "Button"} (${key})` : ufcNames.get(key) ?? `Button ${key}`;
     const usual = panel === "mcdu" ? MCDU_USUAL[key] : null;
     const does = keys ? `sends ${keys}` : usual ? `${usual}, no keybind` : "no keybind";
     node.title = `${name}: ${does}. Click to ${keys ? "change it" : "give it one"}.`;

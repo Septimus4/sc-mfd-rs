@@ -31,6 +31,7 @@ mod ecam;
 mod editor;
 mod effects;
 mod expr;
+mod fcu;
 mod gamelog;
 mod games;
 mod hangar;

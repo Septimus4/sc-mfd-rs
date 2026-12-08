@@ -52,14 +52,14 @@ What's on its tabs:
 | Keys | what every button on the panel sends, to check against your keybinds in Star Citizen |
 | Widgets, Style, Colors | the ship page's widgets, the fonts, the colours |
 | Groups | which buttons belong together, on each side |
-| MCDU & UFC | the MCDU, the UFC + HUD panel and the ECAM, drawn as they are now: what they show, their lights, knobs and keybinds |
+| Cockpit | the MCDU, the UFC + HUD panel, the ECAM and the FCU + EFIS, drawn as they are now: what they show, their lights, knobs and keybinds |
 | Settings | setup checks (telemetry, keys), screens, power, sounds, start with Windows |
 
 The preview on the left is the real thing: the same drawing code as the MFD. **Show on MFD** puts what you're editing
-on the real screen while you work. Panel changes are saved with **Save**; the MCDU & UFC and Settings tabs save as
+on the real screen while you work. Panel changes are saved with **Save**; the Cockpit and Settings tabs save as
 you change them.
 
-On the **MCDU & UFC** tab the preview is the MCDU, the UFC and the HUD panel themselves, showing what's on them right
+On the **Cockpit** tab the preview is the MCDU, the UFC and the HUD panel themselves, showing what's on them right
 now (the MCDU's screen and lamps, the UFC's glass). Click a key to give it a keybind, a window to choose what it shows,
 or a knob to give it a job; keys with a keybind are blue, and the last key you pressed has an orange outline.
 
@@ -161,7 +161,7 @@ Its lamps: RDY with live telemetry, FAIL on a major caution, FM with a waypoint 
 STATUS while the game runs, MENU on the menu.
 
 Any key can send a Star Citizen keybind instead (only while the game is the window in front). Set them on the
-editor's **MCDU & UFC** tab: press the key on the MCDU to choose it, then record the keybind. Or in `config.json`:
+editor's **Cockpit** tab: press the key on the MCDU to choose it, then record the keybind. Or in `config.json`:
 
 ```
 "mcdu": {
@@ -176,7 +176,7 @@ the last page).
 ## The UFC and HUD panel
 
 The WinWing CarrierAce UFC 2 (or the first UFC) with its HUD control panel is found by itself too. Its glass is a
-segment display, so it shows short things. Each window is set on the editor's **MCDU & UFC** tab:
+segment display, so it shows short things. Each window is set on the editor's **Cockpit** tab:
 
 - **Scratchpad**: two letters and a number. SP speed, AL altitude, RA radar altitude, VS vertical speed, HD heading,
   H2 hydrogen, QT quantum fuel, RG range to the waypoint, TT time to go, G, HP health, CL the PC's clock, or CM
@@ -228,6 +228,32 @@ controller, so you can bind them in Star Citizen instead. The key lamps go out w
 ```json
 "ecam": { "enabled": true, "backlight": 60, "lamp_level": 80, "lamps": { "FUEL": "quantum_low" }, "keys": { "16": "lalt+n" } }
 ```
+
+### The FCU and EFIS
+
+The WinWing 32 FCU, with one or both EFIS panels plugged into it, is found by itself too. It's **off until you switch
+it on** in its section of the Cockpit tab: its glass and lamps follow notes on the protocol and haven't been checked
+on a real FCU yet. Out of the box:
+
+| Where | Shows |
+|---|---|
+| SPD, HDG, ALT, V/S windows | speed (m/s), heading, altitude (m) and vertical speed (m/s, with its sign) |
+| Left and right EFIS windows | quantum fuel and hydrogen, % |
+| LOC, AP1, AP2, A/THR, EXPED, APPR | quantum travel, IFCS coupled, ESP, speed limiter, boost, gear down |
+| Each EFIS's FD, LS, CSTR, WPT, VOR.D, NDB, ARPT | gimbals locked, lights, staggered fire, a waypoint set, doors open, doors locked, landed |
+
+Each window can show any of the UFC scratchpad's numbers or one of your own; each lamp any state the UFC options and
+ECAM lamps offer, or a test of your own. Past 999 m/s the SPD window shows km/s with its dot, and past 99,999 m ALT
+shows km. Any key, knob turn or knob push/pull can send a keybind (the tab names each one as you press it); they're
+also an ordinary game controller. When the app closes, the glass is blanked and the lamps go out.
+
+```json
+"fcu": { "enabled": true, "backlight": 60, "brightness": 80, "lamp_level": 80, "spd": "speed", "baro_l": "quantum_fuel",
+         "lamps": { "AP1": "ifcs:CPLD", "L_FD": "gimbals" }, "keys": { "17": "lalt+n" } }
+```
+
+Lamp names: `LOC`, `AP1`, `AP2`, `ATHR`, `EXPED`, `APPR`, then `L_` or `R_` with `FD`, `LS`, `CSTR`, `WPT`, `VORD`,
+`NDB`, `ARPT`. Windows: `spd`, `hdg`, `alt`, `vs`, `baro_l`, `baro_r`.
 
 ### Your own windows
 

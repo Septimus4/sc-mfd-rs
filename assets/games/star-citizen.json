@@ -115,6 +115,12 @@
       ]
     }
   },
+  "fcu": {
+    "numbers": {"default": ["speed", "heading", "altitude", "vsi", "quantum_fuel", "hydrogen"]},
+    "lamps": {"default": ["quantum", "ifcs:CPLD", "ifcs:ESP", "ifcs:LIMIT", "boost", "gear",
+      "gimbals", "lights", "staggered", "waypoint", "doors", "locked", "landed",
+      "gimbals", "lights", "staggered", "waypoint", "doors", "locked", "landed"]}
+  },
   "ecam": {
     "lamps": {
       "default": ["caution:THR", "caution:COOL", "caution:SHLD", "caution:PWR", "caution:WPN", "fuel_low", "caution:QTM", "caution:RADR", "doors", "gear", "caution:PROX", "warnings", "caution:MISL", "cautions"],

@@ -153,3 +153,11 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+### The WINCTRL FCU, EFIS and ECAM protocols: winctrl-xplane-plugin
+
+`src/fcu.rs` and `src/ecam.rs` follow the notes in
+[rswilem/winctrl-xplane-plugin](https://github.com/rswilem/winctrl-xplane-plugin): the product ids, the lamp numbers,
+the FCU and EFIS glass reports (their headers, the segment bits of each digit and the flag bits) and the key bytes.
+No code was copied; the reports were written again from those notes, in Rust. That project is under the GNU General
+Public License, version 3, the same licence as this app (see [LICENSE](LICENSE)).

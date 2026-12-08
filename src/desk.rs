@@ -1,8 +1,10 @@
-//! The other WINCTRL panels on the desk, run by MFD 1: the MCDU, the UFC + HUD panel and the ECAM. This is what the app sees of
+//! The other WINCTRL panels on the desk, run by MFD 1: the MCDU, the UFC + HUD panel, the ECAM, and the FCU with
+//! its EFIS panels. This is what the app sees of
 //! them: their keys in, their screens and lamps out a few times a second (each panel is written only on change), their
 //! settings from config.json or the editor's Settings tab, and what they are now, for that tab.
 use crate::core::Core;
 use crate::ecam::{self, Ecam, EcamUi};
+use crate::fcu::{self, Fcu, FcuUi};
 use crate::mcdu::{self, Mcdu};
 use crate::mcdu_pages::{self, McduUi};
 use crate::ufc::{self, Ufc};
@@ -18,6 +20,7 @@ pub struct Desk {
     mcdu: Option<(Mcdu, McduUi)>,
     ufc: Option<(Ufc, UfcUi)>,
     ecam: Option<(Ecam, EcamUi)>,
+    fcu: Option<(Fcu, FcuUi)>,
     next: f64,
     /// when to save levels changed by hand
     save_at: Option<f64>,
@@ -43,6 +46,16 @@ fn start_ufc(cfg: &Json) -> (Ufc, UfcUi) {
 fn start_ecam(cfg: &Json) -> (Ecam, EcamUi) {
     let ui = EcamUi::new(cfg);
     (Ecam::new(ui.lamps_from(&Default::default())), ui)
+}
+
+/// The FCU is used only when switched on: its glass and lamps are from notes, not yet checked on the panel itself.
+fn fcu_enabled(cfg: &Json) -> bool {
+    cfg["enabled"] == json!(true)
+}
+
+fn start_fcu(cfg: &Json) -> (Fcu, FcuUi) {
+    let ui = FcuUi::new(cfg);
+    (Fcu::new(ui.levels.clone()), ui)
 }
 
 /// Whether keys sent now would reach the game (the window it sends to is in front, or none is set).
@@ -148,6 +161,7 @@ impl Desk {
             mcdu: enabled(&cfg["mcdu"]).then(|| start_mcdu(&cfg["mcdu"])),
             ufc: enabled(&cfg["ufc"]).then(|| start_ufc(&cfg["ufc"])),
             ecam: enabled(&cfg["ecam"]).then(|| start_ecam(&cfg["ecam"])),
+            fcu: fcu_enabled(&cfg["fcu"]).then(|| start_fcu(&cfg["fcu"])),
             next: 0.0,
             save_at: None,
             mfd_levels: Vec::new(),
@@ -211,6 +225,16 @@ impl Desk {
                 }
             }
         }
+        if let Some((f, ui)) = self.fcu.as_mut() {
+            for ev in f.poll() {
+                changed = true;
+                if let fcu::Event::Key(n, down) = ev {
+                    if let Some(combo) = ui.on_key(n, down, front) {
+                        sends.push(("FCU", combo));
+                    }
+                }
+            }
+        }
         if let Some((_, ui)) = self.mcdu.as_mut() {
             for (job, level) in for_mcdu {
                 match job.as_str() {
@@ -239,8 +263,15 @@ impl Desk {
                 u.show(&ui.glass(c, front));
                 u.set_lamps(ui.lamps.clone());
             }
-            if let Some((e, ui)) = self.ecam.as_ref() {
-                e.set_lamps(&ui.lamps_from(&crate::signals::star_citizen(c, front)));
+            if self.ecam.is_some() || self.fcu.is_some() {
+                let signals = crate::signals::star_citizen(c, front);
+                if let Some((e, ui)) = self.ecam.as_ref() {
+                    e.set_lamps(&ui.lamps_from(&signals));
+                }
+                if let Some((f, ui)) = self.fcu.as_ref() {
+                    let (glass, lamps) = ui.now(&signals);
+                    f.show(&glass, &lamps);
+                }
             }
         }
         for (who, combo) in sends {
@@ -276,6 +307,9 @@ impl Desk {
         }
         if let Some((e, _)) = self.ecam.as_mut() {
             e.close(2.0);
+        }
+        if let Some((f, _)) = self.fcu.as_mut() {
+            f.close(2.0);
         }
     }
 
@@ -322,8 +356,38 @@ impl Desk {
             }),
             None => json!({"enabled": false}),
         };
+        let fcu = match &self.fcu {
+            Some((f, ui)) => {
+                let (glass, _) = ui.now(&signals);
+                let (name, efis) = f.connected().map_or((None, [false, false]), |(n, e)| (Some(n), e));
+                json!({
+                    "enabled": true, "connected": name, "efis": efis,
+                    "backlight": level_pct(ui.levels.backlight), "brightness": level_pct(ui.levels.glass),
+                    "lamp_level": level_pct(ui.levels.level),
+                    "windows": fcu::WINDOWS.iter().zip(&ui.windows).map(|((key, title, places), b)| {
+                        let shows = match *key {
+                            "spd" => glass.spd.clone(), "hdg" => glass.hdg.clone(), "alt" => glass.alt.clone(),
+                            "vs" => format!("{}{}", match glass.vs_sign { Some(true) => "+", Some(false) => "-", None => "" }, glass.vs),
+                            "baro_l" => glass.baro[0].clone(), _ => glass.baro[1].clone(),
+                        };
+                        json!({"key": key, "title": title, "places": places, "choice": b.choice, "value": b.value,
+                            "shows": shows, "dot": *key == "spd" && glass.spd_dot,
+                            "error": b.error, "unknown": b.unknown_signals()})
+                    }).collect::<Vec<_>>(),
+                    "lamps": fcu::LAMPS.iter().zip(&ui.lamps).map(|((_, _, id, title), b)| json!({
+                        "key": id, "title": title, "choice": b.choice, "lit": b.lit, "on": b.lit(&signals),
+                        "error": b.error, "unknown": b.unknown_signals()})).collect::<Vec<_>>(),
+                    "keys": ui.binds.iter().map(|(n, combo)| json!([n.to_string(), combo, pretty(combo)])).collect::<Vec<_>>(),
+                    "last_key": ui.last_key,
+                })
+            }
+            None => json!({"enabled": false}),
+        };
         json!({
-            "mcdu": mcdu, "ufc": ufc, "ecam": ecam,
+            "mcdu": mcdu, "ufc": ufc, "ecam": ecam, "fcu": fcu,
+            "fcu_keys": fcu::KEYS.iter().map(|k| json!([k.0.to_string(), k.1])).collect::<Vec<_>>(),
+            "fcu_numbers": choice_list(&pack.fcu_numbers, &signals),
+            "fcu_lamp_choices": choice_list(&pack.fcu_lamps, &signals),
             "ecam_keys": ecam::KEYS.iter().map(|k| json!([k.0.to_string(), k.1, k.2, k.3.is_some()])).collect::<Vec<_>>(),
             "ecam_choices": choice_list(&pack.lamps, &signals),
             "mcdu_pages": pairs(&mcdu_pages::PAGES),
@@ -360,13 +424,14 @@ impl Desk {
             *cfg = json!({});
         }
         match (panel, key) {
-            ("mcdu" | "ufc" | "ecam", "enabled") => {
+            ("mcdu" | "ufc" | "ecam" | "fcu", "enabled") => {
                 let Some(on) = on_off() else { return false };
                 cfg["enabled"] = json!(on);
             }
             ("mcdu", "brightness" | "key_lights" | "indicators")
             | ("ufc", "brightness" | "key_lights" | "hud_lights")
-            | ("ecam", "backlight" | "lamp_level") => {
+            | ("ecam", "backlight" | "lamp_level")
+            | ("fcu", "backlight" | "brightness" | "lamp_level") => {
                 let Some(n) = pct() else { return false };
                 cfg[key] = json!(n);
             }
@@ -426,6 +491,40 @@ impl Desk {
                 }
                 cfg["lamps"][id] = saved;
             }
+            ("fcu", k) if fcu::WINDOWS.iter().any(|w| w.0 == k) => {
+                let pack = crate::games::star_citizen();
+                cfg[k] = match serde_json::from_str::<Json>(v) {
+                    Ok(o) if o.is_object() => {
+                        if o["value"].as_str().is_none_or(|t| t.chars().count() > ufc_pages::MAX_BINDING) {
+                            return false;
+                        }
+                        json!({"value": o["value"]})
+                    }
+                    _ if pack.fcu_numbers.choice(v).is_some() => json!(v),
+                    _ => return false,
+                };
+            }
+            ("fcu", k) if k.starts_with("lamp_") => {
+                let id = &k[5..];
+                if !fcu::LAMPS.iter().any(|l| l.2 == id) {
+                    return false;
+                }
+                let pack = crate::games::star_citizen();
+                let saved = match serde_json::from_str::<Json>(v) {
+                    Ok(o) if o.is_object() => {
+                        if o["lit"].as_str().is_none_or(|t| t.chars().count() > ufc_pages::MAX_BINDING) {
+                            return false;
+                        }
+                        json!({"lit": o["lit"]})
+                    }
+                    _ if pack.fcu_lamps.choice(v).is_some() => json!(v),
+                    _ => return false,
+                };
+                if !cfg["lamps"].is_object() {
+                    cfg["lamps"] = json!({});
+                }
+                cfg["lamps"][id] = saved;
+            }
             ("ufc", k) if k.starts_with("knob_") => {
                 let id = &k[5..];
                 if !ufc_pages::KNOBS.iter().any(|n| n.1 == id) || !ufc_pages::KNOB_JOBS.iter().any(|j| j.0 == v) {
@@ -442,6 +541,10 @@ impl Desk {
                     "mcdu" => match mcdu::key_number(name) {
                         Some(n) => mcdu::key_name(n).to_string(),
                         None => return false,
+                    },
+                    "fcu" => match name.trim().parse::<u16>() {
+                        Ok(n) if fcu::KEYS.iter().any(|k| k.0 == n) => n.to_string(),
+                        _ => return false,
                     },
                     "ecam" => match name.trim().parse::<u16>() {
                         Ok(n) if ecam::KEYS.iter().any(|k| k.0 == n) => n.to_string(),
@@ -483,6 +586,20 @@ impl Desk {
                 (false, Some(_)) => {
                     if let Some((mut m, _)) = self.mcdu.take() {
                         m.close(3.0);
+                    }
+                }
+                (false, None) => {}
+            },
+            "fcu" => match (fcu_enabled(cfg), self.fcu.as_mut()) {
+                (true, Some((_, ui))) => {
+                    let last = ui.last_key;
+                    *ui = FcuUi::new(cfg);
+                    ui.last_key = last;
+                }
+                (true, None) => self.fcu = Some(start_fcu(cfg)),
+                (false, Some(_)) => {
+                    if let Some((mut f, _)) = self.fcu.take() {
+                        f.close(2.0);
                     }
                 }
                 (false, None) => {}

@@ -506,13 +506,13 @@ hr { border: 0; border-top: 1px solid var(--line); width: 100%; margin: 0; }
   .stage { padding: 12px; }
 }
 
-/* the MCDU & UFC tab: one keybind per row */
+/* the Cockpit tab: one keybind per row */
 .binds { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 10px; }
 .bind { display: grid; grid-template-columns: 7em 1fr auto; align-items: start; gap: 8px; }
 .bind > strong { padding-top: 6px; }
 .bind .field { margin: 0; }
 
-/* the UFC's windows and the list of signals on the MCDU & UFC tab */
+/* the UFC's windows and the list of signals on the Cockpit tab */
 .ufc-window { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; border-top: 1px solid var(--line, #8884); }
 code.glass { font-family: Consolas, ui-monospace, monospace; white-space: pre; padding: 1px 6px; border-radius: 4px; background: #0b1a0b; color: #7dff7d; }
 table.signals { border-collapse: collapse; font-size: 13px; width: 100%; }
@@ -668,6 +668,30 @@ body.desk-view .mfd-space, body.desk-view .situations, body.desk-view .stage-bar
   background: repeating-linear-gradient(#6b5a40 0 2px, transparent 2px 3px); }
 .ecam-lamp:hover { outline: 1px solid #ffb45a; }
 .ecam-lamp.lit { background: repeating-linear-gradient(#ffb347 0 2px, transparent 2px 3px); box-shadow: 0 0 6px #ffb34788; }
+
+/* the FCU and the EFIS panels: Airbus blue-grey, orange glass, green button lamps */
+.fcu-face, .efis-face { background: linear-gradient(160deg, #5d7f9e, #46647f 60%, #3b566e); border-color: #6f8fae; color: #ffd9a8; }
+.fcu-face { flex: 2 1 520px; }
+.efis-face { flex: 1 1 260px; }
+.fcu-face .knob-name, .efis-face .knob-name { color: #ffe0b8; }
+.fcu-glass { display: grid; grid-template-columns: 1fr 1fr 1.6fr 1.2fr; gap: 8px; margin-bottom: 10px; }
+.fcu-glass label { display: flex; flex-direction: column; gap: 3px; font: 600 10px/1 var(--label); color: #ffb45a; }
+.fcu-window, .efis-baro .glass-window { background: #1a0e06; color: #ff9d2e; border-color: #0b0705; font-size: 20px; text-align: right; min-height: 34px; }
+.fcu-window:hover { border-color: #ffb45a; }
+.fcu-controls { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; align-items: start; }
+.fcu-col { display: flex; flex-direction: column; gap: 7px; align-items: stretch; }
+.fcu-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.fcu-face .fkey, .efis-face .fkey { min-height: 30px; background: linear-gradient(#2b2f33, #15181b); color: #ffb45a; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+.fcu-knob { display: flex; flex-direction: column; gap: 3px; }
+.fcu-knob-keys { display: grid; grid-template-columns: 1fr 1.4fr 1.4fr 1fr; gap: 2px; }
+.fcu-knob-keys .fkey { min-height: 24px; font-size: 9px; padding: 0 1px; }
+.fcu-lamp { width: 55%; height: 5px; border-radius: 2px; cursor: pointer; background: #2f4a3a; }
+.fcu-lamp:hover { outline: 1px solid #6cf09a; }
+.fcu-lamp.lit { background: #4dff8a; box-shadow: 0 0 6px #4dff8a99; }
+.efis-top { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin-bottom: 8px; }
+.efis-mid { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; margin-top: 8px; }
+.efis-face .positions .fkey { min-width: 0; padding: 0 4px; font-size: 9.5px; }
+.efis-baro { display: flex; flex-direction: column; gap: 4px; flex: 1 1 90px; }
 
 /* a setting the faces sent you to */
 .flash { animation: flash 1.2s ease-out; border-radius: 8px; }

@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 const LOOK_S: f64 = 1.0;
 const ANSWER_S: u64 = 4;
 const MAX_SIZE: usize = 2048;
-pub const COMMANDS: [&str; 31] = [
+pub const COMMANDS: [&str; 33] = [
     "auto",
     "power-down",
     "off_after",
@@ -50,6 +50,8 @@ pub const COMMANDS: [&str; 31] = [
     "clock",
     "mcdu",
     "ufc",
+    "ecam",
+    "fcu",
 ];
 const MAX_COMMANDS: usize = 20;
 const MAX_COMMAND: usize = 600;
@@ -344,6 +346,7 @@ mod tests {
     fn only_known_settings_pass() {
         assert!(usable("ufc:scratchpad=speed"));
         assert!(usable("mcdu:bind=LSK1L=lalt+n"));
+        assert!(usable("ecam:lamp_FUEL=quantum_low") && usable("fcu:enabled=on"));
         assert!(usable("wake"));
         assert!(!usable("format-disk:now"), "not a setting the tab has");
         assert!(!usable("ufc:x=\u{7}"), "control characters");

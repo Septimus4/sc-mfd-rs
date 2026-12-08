@@ -1661,7 +1661,7 @@ impl App {
             }
             "check-update" => self.c.releases.check_now(),
             "download" => util::open_url(&release::page()),
-            "mcdu" | "ufc" => {
+            "mcdu" | "ufc" | "ecam" | "fcu" => {
                 let ok = match self.desk.as_mut() {
                     Some(d) => d.command(&mut self.c, name, value),
                     None => false,

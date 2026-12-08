@@ -12,12 +12,13 @@ The WinWing (WINCTRL) panels SC MFD drives, how it finds them, and what it sends
 | CarrierAce UFC 2 + HUD control panel | `BBDE` (UFC part `0xBBD0`, HUD part `0xBE0E`) | a segment glass, 54 buttons, 7 knobs, key lights, glass backlight, HUD panel lights |
 | CarrierAce UFC (first model) + HUD | `BEDE` (UFC part `0xBED0`) | as the UFC 2 |
 | 32 ECAM | `BB70` (part `0xBB70`) | 22 keys (a game controller), a lamp on 14 of them, backlight |
+| 32 FCU, with or without EFIS | `BB10` alone, `BC1D` + EFIS-L, `BC1E` + EFIS-R, `BA01` + both (parts `0xBB10`, `0xBF0D`, `0xBF0E`) | SPD/HDG/ALT/V/S glass, each EFIS's 4-digit glass, lamps, keys and knobs (a game controller). New: not yet checked on a real one |
 
 Each panel is found by its USB ids, and found again when it's plugged back in (the tray's hidden window hears Windows
 say a device came or went; without it, the app looks every few seconds). Run `SC-MFD.exe --list` to see what it
 finds.
 
-Not driven yet: the Airbus FCU and EFIS, and the F/A-18 PTO 2 (see below). The Orion throttle and the rudder pedals are left to Star Citizen.
+Not driven yet: the F/A-18 PTO 2 (see below). The Orion throttle and the rudder pedals are left to Star Citizen.
 
 ## What is sent to a panel
 
@@ -30,10 +31,11 @@ fixed list, checked in code just before anything is written:
 | MCDU | screen reports (`0xF0`, `0xF2`) and the lamp command |
 | UFC + HUD | the lamp command and the glass command (SET_LCDS, `0x4C`) |
 | ECAM | the lamp command |
+| FCU + EFIS | the lamp command, to the FCU, EFIS-L and EFIS-R parts only, and the glass data and commit reports (`0xF0`, in the two fixed shapes) |
 
 Anything else is refused and logged (`refused to send ...`). The tests check these guards: `hid::tests`,
 `mcdu::tests::only_lamps_and_screen_reports_go_out`, `ufc::tests::only_lamps_and_the_glass_are_built`,
-`ecam::tests::only_lamp_commands_are_built`. The protocol
+`ecam::tests::only_lamp_commands_are_built`, `fcu::tests::only_lamps_and_the_glass_go_out`. The protocol
 notes, and where they came from, are in [DESIGN.md](DESIGN.md) (section 4) and
 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).
 
@@ -86,12 +88,19 @@ Its keys, as Windows numbers them (checked on the panel): 1 blank, 2 T.O CONFIG,
 19 STS, 20 RCL, 21 blank, 22 CLR (right). Its lamps are in the table below. To check them on your own panel, with the
 app closed: `cargo test --release ecam_key_capture -- --ignored --nocapture` (read only) and `ecam_lamp_check`.
 
-## Next: Airbus FCU and EFIS, and the F/A-18 PTO 2
+## The FCU and EFIS
 
-Not driven yet (the ECAM's notes are kept here too). These notes come from two open-source drivers, read but not run here:
+Driven from the notes below, but not yet checked on a real FCU, so it's off until switched on. Its key numbers come
+from the same notes: 1-32 on the FCU, 33-64 on the left EFIS, 65-96 on the right. To check it on your own panel, with
+the app closed: `cargo test --release fcu_key_capture -- --ignored --nocapture` (read only, prints each key's number)
+and `fcu_glass_check` (lights the glass and the lamps one step at a time, asking you what you see).
+
+## Protocol notes: FCU, EFIS, ECAM and the F/A-18 PTO 2
+
+The PTO 2 isn't driven yet; the FCU and ECAM are, from these notes. These notes come from two open-source drivers, read but not run here:
 [rswilem/winctrl-xplane-plugin](https://github.com/rswilem/winctrl-xplane-plugin) (GPL-3.0, like this app) for the
 FCU, EFIS and ECAM, and [ExoLightFR/PTO2-for-BMS](https://github.com/ExoLightFR/PTO2-for-BMS) (MIT) for the PTO 2.
-Nothing here gets written to a panel until it has been checked on the real one, with one command at a time.
+The FCU stays off until you switch it on, and nothing goes to the PTO 2 until it has been checked on the real one, one command at a time.
 
 | Panel | USB product id | Inputs | Outputs |
 |---|---|---|---|
@@ -121,7 +130,7 @@ as for the UFC windows), its lamps follow states (AP1 = coupled, A/THR = cruise 
 and buttons send keybinds. Each EFIS shows a number of its own (quantum fuel, hydrogen...) with states on its lamps.
 The ECAM's lamps make a caution panel (ENG, ELEC, FUEL, HYD... lit when that system warns) and its keys send keybinds
 or change MCDU pages. The PTO 2's gear handle lamp follows the gear in transit, its flags the gear and flaps states,
-MASTER CAUTION the cautions. Each gets a face on the editor's MCDU & UFC tab, like the others.
+MASTER CAUTION the cautions. Each gets a face on the editor's Cockpit tab, like the others.
 
 ## SimAppPro
 

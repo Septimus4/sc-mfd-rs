@@ -75,6 +75,9 @@ pub struct Pack {
     pub comm: Window,
     /// when each ECAM key lamp is lit: its own choices, then the UFC option windows'
     pub lamps: Window,
+    /// what the FCU's and EFIS's glass windows show (the UFC scratchpad's choices), and their button lamps (the ECAM's)
+    pub fcu_numbers: Window,
+    pub fcu_lamps: Window,
     /// what's wrong in it, in words for the editor
     pub problems: Vec<String>,
 }
@@ -116,6 +119,8 @@ impl Pack {
         let mut lamps = p.window_with(&j["ecam"]["lamps"], "ECAM lamp", "", 0, &p.options.choices.clone());
         lamps.choices.dedup_by(|a, b| a.id == b.id);
         p.lamps = lamps;
+        p.fcu_numbers = p.window_with(&j["fcu"]["numbers"], "FCU window", "label", 0, &p.scratchpad.choices.clone());
+        p.fcu_lamps = p.window_with(&j["fcu"]["lamps"], "FCU lamp", "", 0, &p.lamps.choices.clone());
         p
     }
 
@@ -154,7 +159,8 @@ impl Pack {
             }
             w.choices.push(c);
         }
-        w.choices.extend(more.iter().filter(|c| c.id != "none").cloned());
+        let has_none = w.choices.iter().any(|c| c.id == "none");
+        w.choices.extend(more.iter().filter(|c| !(has_none && c.id == "none")).cloned());
         for d in &w.default {
             if w.choice(d).is_none() {
                 self.problems.push(format!("the {what} default {d:?} isn't one of its choices"));
