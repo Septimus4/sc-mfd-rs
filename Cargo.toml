@@ -2,7 +2,8 @@
 name = "sc-mfd"
 version = "0.2.0"
 edition = "2021"
-description = "Turns the WINCTRL CarrierAce MFD into a Star Citizen panel. A Rust port of poxin13/sc-mfd."
+description = "Star Citizen on WINCTRL CarrierAce MFDs, the 32 MCDU and the UFC + HUD panel. A Rust port of poxin13/sc-mfd."
+repository = "https://github.com/Septimus4/sc-mfd-rs"
 license = "GPL-3.0-or-later"
 build = "build.rs"
 

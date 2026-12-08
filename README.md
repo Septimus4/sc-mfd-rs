@@ -18,7 +18,7 @@ the exe.
 
 ## Getting it
 
-Download the zip from the repository's **Releases**, unzip it into a folder of its own and run `SC-MFD.exe`. Your
+Download the zip from [Releases](https://github.com/Septimus4/sc-mfd-rs/releases), unzip it into a folder of its own and run `SC-MFD.exe`. Your
 settings and panels go in a `my-setup` folder next to it. The tray menu tells you when there's a newer version.
 
 ## Opening the editor (the configuration page)
