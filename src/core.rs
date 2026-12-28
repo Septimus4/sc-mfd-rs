@@ -21,6 +21,7 @@ use crate::sctelemetry::GameTelemetry;
 use crate::ships::ShipList;
 use crate::situation::{Now, Situation};
 use crate::sounds::ButtonSounds;
+use crate::story::Story;
 use crate::telemetry::{ShipData, Telemetry};
 use crate::tray::Tray;
 use crate::util::{self, Json};
@@ -28,7 +29,7 @@ use crate::winmon::Monitor;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 #[derive(Clone, Default, Debug)]
 pub struct Args {
@@ -217,8 +218,8 @@ pub struct Core {
     pub settings_at: f64,
     pub settings_sent_at: f64,
     pub gamelog_problem: String,
-    pub telemetry_check: Arc<Mutex<(Option<bool>, String)>>,
-    pub telemetry_at: f64,
+    /// whose colors the pages are in now, while "ship_colors" is on: a name from panel::MAKERS
+    pub maker_colors: Option<&'static str>,
     pub next_tray: f64,
     pub crt: Crt,
     pub crt_off: Crt,
@@ -266,6 +267,8 @@ pub struct Core {
     pub hint_paint: Painter,
     pub fx: FxState,
     pub situation: Situation,
+    /// the moment of the flight, and what has just happened
+    pub story: Story,
     pub auto_live: bool,
     pub by_hand: Option<Option<Now>>,
     pub panel_size: (i32, i32),
@@ -468,11 +471,12 @@ impl Core {
 
     /// What can be checked about your setup, for the Settings tab's Setup list and MENU.
     pub fn setup_state(&self) -> Json {
-        let (windows, note) = self.telemetry_check.lock().unwrap().clone();
+        let status = self.game_status();
+        let needs_you = crate::sctelemetry::NEEDS_YOU.contains(&status.as_str());
         serde_json::json!({
             "gamelog": {"chosen": self.cfg["gamelog"]["path"].as_str().unwrap_or(""), "reading": self.gamelog.as_ref().and_then(|g| g.path()).unwrap_or_default(),
                         "problem": self.gamelog_problem},
-            "telemetry": {"windows": windows, "note": note, "live": self.tel().live, "status": self.game_status()},
+            "telemetry": {"needs_you": needs_you, "live": self.tel().live, "status": status},
             "mfd": {"controls": self.hw.mfd.is_some(), "screen": self.mon.is_some() && !self.mon_missing,
                     "mapped": crate::util::truthy(&self.cfg["controls"]["mapped"]),
                     "calibrated": self.cfg["display"]["viewport"].is_array()},

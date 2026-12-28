@@ -50,7 +50,7 @@ What's on its tabs:
 | Panels | your panels (a panel = what each of the 20 buttons does and shows), the 1/2/3 switch, and backups |
 | Button | the selected button: its action, its label, its keybind |
 | Keys | what every button on the panel sends, to check against your keybinds in Star Citizen |
-| Widgets, Style, Colors | the ship page's widgets, the fonts, the colours |
+| Widgets, Style, Colors | what the middle shows (FLY, SHIP, FIGHT, or widgets you arrange), the fonts, the colours |
 | Groups | which buttons belong together, on each side |
 | Cockpit | the MCDU, the UFC + HUD panel, the ECAM and the FCU + EFIS, drawn as they are now: what they show, their lights, knobs and keybinds |
 | Settings | setup checks (telemetry, keys), screens, power, sounds, start with Windows |
@@ -67,16 +67,57 @@ or a knob to give it a job; keys with a keybind are blue, and the last key you p
 
 The **Panels** tab can add a ready-made panel, set out for one job:
 
-| Panel | For | Buttons | Widgets |
+| Panel | For | Buttons | Its pages |
 |---|---|---|---|
-| SHIP | everything, on one MFD | the usual set | the usual set |
-| FLIGHT | flying and landing | flight ready, quantum, ATC, gear, VTOL, doors, lights, docking, eject | heading, flight data, landing (gear and radar altitude), quantum fuel, fuel, warnings |
-| SYSTEMS | power and the ship | power to weapons, shields and engines (three per side), power all, doors, lights | ship, power, fuel, boost, warnings |
-| COMBAT | a fight | weapon and shield power, gimbals, decoy, noise, staggered fire, turrets | weapons (preset and each gun), countermeasures, flight data, power, boost, warnings |
+| FLY | flying | ATC, NAV, jump, dock, gear, VTOL, wings, lights, night vision | height and gear, flight, jump; where you are, on foot |
+| SHIP | the ship | power to guns, engines and shields (three per side), flight ready, all power, doors, lock, a timer | systems, cold start; you, on foot |
+| FIGHT | a fight | decoy, noise, gimbals, staggered fire, turrets 1 to 3 | guns, shields and countermeasures; the exec hangar's timer when there's no fight |
+| MIXED | everything, on widgets | the usual set | widgets you arrange yourself |
 
-Button 16 is REPAIR on all of them: Star Citizen reads that button itself on every panel. Some keys (QT, DECOY,
-NOISE, GMBL) come without a keybind, as Star Citizen's defaults for them have moved between versions: press the button
+ACCEPT, MENU, EJECT and REPAIR are in the same places on the first three.
+
+Button 16 is REPAIR on all of them: Star Citizen reads that button itself on every panel. Some keys (NAV, JUMP,
+DECOY, NOISE, GIMBAL) come without a keybind, as Star Citizen's defaults for them have moved between versions: press the button
 in the editor and record yours.
+
+### FLY, SHIP and FIGHT
+
+These three choose what to show by themselves. The page changes about two seconds after the ship's situation does, and
+right away in an attack:
+
+| When | FLY | SHIP | FIGHT |
+|---|---|---|---|
+| parked | height and gear | cold start: what to switch on next, until the engines are on | exec hangar |
+| taking off or landing | height and gear | systems | guns |
+| flying | speed, heading, altitude, where you're going | systems | guns |
+| lining up a jump, jumping | the jump, step by step | systems | guns off, as NAV mode has it |
+| hit, or a missile coming | flight, marked UNDER ATTACK | systems | guns, shields side by side, decoys left |
+| on foot | where you are and your contract | air, health, food, water | exec hangar |
+
+**SYM** turns the page yourself, if the panel is the only one on its switch position. It stays there until SYM brings
+it back round to the page it would have picked.
+
+**The line at the bottom** says what happened, and why. White is news ("GEAR UP, confirmed by the ship"), amber needs
+your attention, red needs you now, and red lines name the button to press. When you press a button whose state the
+game reports, the line waits for the ship: with nothing after 4 seconds, it says NO ANSWER.
+
+**A button** looks like what it's doing:
+
+| Look | Meaning |
+|---|---|
+| white icon | ready |
+| grey icon | off, or it has no key yet |
+| blue tile | on |
+| dashed blue tile | moving, or waiting for the ship |
+| white tile | press this one next |
+| amber or red tile | a warning, or a second press sends it |
+| faint icon, no name | not available now, as on foot |
+
+**The corners** are always the same: the mode at the top left, the clock and the telemetry link at the top right, the
+panel's name at the bottom left, and at the bottom right one number from another MFD's job (FLY shows the shields).
+
+To arrange the middle yourself, open **Widgets** and set **The middle shows** to widgets. The same list turns any panel
+into FLY, SHIP or FIGHT.
 
 ## Several MFDs
 
@@ -109,10 +150,10 @@ A new MFD gets a **focus** that picks its first panels (on the 1/2/3 switch):
 
 | MFDs | Left (MFD 1) | Centre (MFD 2) | Right (MFD 3) |
 |---|---|---|---|
-| one | SHIP, FLIGHT, COMBAT | | |
-| three | FLIGHT, SHIP | SYSTEMS, SHIP | COMBAT, SHIP |
+| one | FLY, SHIP, FIGHT | | |
+| three | FLY, SHIP, FIGHT | SHIP, FLY, FIGHT | FIGHT, FLY, SHIP |
 
-With two, MFD 1 is FLIGHT and MFD 2 SYSTEMS; past three, the others start like a single MFD. The focus is saved as
+With two, MFD 1 starts on FLY and MFD 2 on SHIP; past three, the others start like a single MFD. The focus is saved as
 `"focus"` (`general`, `flight`, `systems` or `combat`) in that MFD's `config.json` and only used the first time, before
 its panels exist: an MFD you've already set up keeps its panels, and can add the others from the Panels tab.
 
@@ -127,7 +168,7 @@ The controls are laid out as on the F/A-18's displays, so they do what a Hornet 
 | BRT knob | the screen's brightness (as the DDI's BRT knob) |
 | DAY / NGT | day or night: at NGT the screen uses a dimmer range and the button lights drop to a third |
 | CONT | the glow (the jet's contrast) |
-| SYM | the previous / next panel (the jet's symbology brightness; Star Citizen has none) |
+| SYM | the previous / next panel, or page of FLY, SHIP and FIGHT (the jet's symbology brightness; Star Citizen has none) |
 | GAIN | the button lights, a step a press, held to keep going (the jet's video gain; Star Citizen has none) |
 
 **Button lights** follow the same rules on every MFD: your level (50% by default), dimmed to the lowest step while
@@ -149,9 +190,9 @@ style: a small label above a value beside each line select key.
 | Key | Page |
 |---|---|
 | MCDU MENU | the menu (LSKs pick a page) |
-| INIT | SHIP: name, role, gear, doors, lights, VTOL, hydrogen, quantum fuel, health |
+| INIT | SHIP: name, role, gear, doors, lights, VTOL, hydrogen, quantum fuel, health, hull, shields |
 | PROG, PERF | FLIGHT: speed, boost, altitude, radar altitude, VSI, heading, G, landed, IFCS modes, quantum |
-| FPLN, DIR, RAD NAV | NAV: waypoint, bearing, range, time to go, ground speed, outside temperature, air |
+| FPLN, DIR, RAD NAV | NAV: waypoint, bearing, range, time to go, ground speed, outside temperature, air, where you are |
 | DATA, FUEL PRED | SYSTEMS: every power switch and caution light the game reports (LEFT/RIGHT for more) |
 | ATC COMM, AIRPORT | GAME: Star Citizen running, telemetry link, which window keys go to, local time |
 | UP / DOWN | the next / previous page; LSK 6L goes back to the menu |
@@ -288,14 +329,47 @@ The ready-made choices and the signals' names and titles come from Star Citizen'
 
 ## Star Citizen telemetry
 
-The app reads the game's local telemetry stream when it's turned on: set the user environment variable
-`GRPC_CLIENT_SERVER_ENABLED=1`, then restart the RSI Launcher completely. On PTU 5.0, also set
-`GRPC_CLIENT_SERVER_PORT=2942` and put `server.game.telemetry.enabled = 1` in the channel's `USER.cfg`. The editor's
-Settings tab checks this for you, and can switch it on. Without telemetry the MFD still works on keybinds and Game.log, but the speed,
-fuel, gear and the like stay empty.
+Star Citizen 5.0 can send its data to programs on your own PC. It's off until you switch it on:
 
-`SC-MFD.exe --telemetry-schema "<path to StarCitizen.exe>"` prints the telemetry schema that build carries. The LIVE
-4.10 one is in [telemetry-schema-live.proto](telemetry-schema-live.proto).
+1. In the game, open **Options > Comms, FOIP, VR & Head Tracking**.
+2. Set **Game Telemetry** to **Yes**, and leave **Local Services Access** on **Local Only**.
+3. Apply. That's all: the game makes a passphrase, and the app finds it by itself in the game's settings on your PC.
+
+The editor's Settings tab says whether data is arriving, and what's wrong if it isn't:
+
+| It says | What to do |
+|---|---|
+| Its telemetry is off | the steps above |
+| The passphrase wasn't found | copy it from the same page of the game's options to `config.json`: `"telemetry": {"passphrase": "..."}` |
+| The game didn't accept it (nor any other install's) | if you've just pressed Regenerate, apply the game's settings; if there's one in `config.json`, fix it or clear it |
+
+The app only reads. It never uses the game's telemetry actions, so you can leave those off. A passphrase the app found
+by itself is only ever sent to this PC, and it's never logged or shown.
+
+Without telemetry the MFD still works on keybinds and Game.log, but the speed, fuel, gear and the like stay empty. The
+environment variable that turned it on before 5.0 (`GRPC_CLIENT_SERVER_ENABLED`) isn't needed any more.
+
+What 5.0 adds, all in the editor's Widgets tab:
+
+| Widget | What it shows |
+|---|---|
+| Shields and hull | each shield face around the ship, draining towards its middle, and the hull |
+| Master mode | NAV, SCM or stealth (blinking while the ship changes over), and your seat's mode: mining, scanning... |
+| Quantum jump | spooling and calibration, then the destination, the distance and the time left |
+| Where you are | the place, and its planet or system |
+| Contract | the one you're tracking: what to do next, how far along it is, the time left |
+| Food and water | with your heart rate, body temperature, and radiation if there's any |
+
+Warnings also shows a badly damaged hull (under 50%, red under 25%) and any shield face that's down. Location shows
+your CrimeStat. The **Master mode** button preset is lit in NAV. Gauges and lit buttons take an accent color from
+whoever made the ship you're in (aqua for Origin, blue for RSI...); **Settings > Panels** turns that off.
+
+New panels are white, with grey for names and for what's off, so color is left for what needs you. Panels you've saved
+keep the colors they have: to change one, pick **Clear white** under **Colors**. **Hornet green** is there too.
+
+`SC-MFD.exe --telemetry-schema "<path to StarCitizen.exe>"` prints the telemetry schema that build carries. The 5.0
+one is in [telemetry-schema-live.proto](telemetry-schema-live.proto), and it's built into the app for when the game's
+own file can't be read.
 
 ## Command line
 

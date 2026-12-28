@@ -1,0 +1,125 @@
+{
+  "format": 1,
+  "name": "FIGHT",
+  "view": "fight",
+  "buttons": {
+    "1": {
+      "label": "DECOY",
+      "name": "LAUNCH DECOY",
+      "keys": "",
+      "preset": "decoy"
+    },
+    "2": {
+      "label": "NOISE",
+      "name": "LAUNCH NOISE",
+      "keys": "",
+      "preset": "noise"
+    },
+    "4": {
+      "label": "GIMBAL",
+      "name": "GIMBAL MODE",
+      "state": "gimbals_locked",
+      "keys": "",
+      "preset": "gimbals"
+    },
+    "5": {
+      "label": "STAGGER",
+      "name": "STAGGERED FIRE",
+      "state": "staggered_fire",
+      "keys": "ralt+rctrl+rshift+comma",
+      "preset": "stagger"
+    },
+    "11": {
+      "label": "TURR 1",
+      "name": "REMOTE TURRET 1",
+      "keys": "period",
+      "preset": "turret_1"
+    },
+    "12": {
+      "label": "TURR 2",
+      "name": "REMOTE TURRET 2",
+      "keys": "rctrl+period",
+      "preset": "turret_2"
+    },
+    "13": {
+      "label": "TURR 3",
+      "name": "REMOTE TURRET 3",
+      "keys": "ralt+rctrl+period",
+      "preset": "turret_3"
+    },
+    "16": {
+      "label": "REPAIR",
+      "name": "REPAIR ALL",
+      "in_game": true,
+      "preset": "repair"
+    },
+    "17": {
+      "label": "EJECT",
+      "name": "EJECT",
+      "confirm": true,
+      "keys": "ralt+y",
+      "preset": "eject"
+    },
+    "20": {
+      "label": "ACCEPT",
+      "name": "ACCEPT",
+      "on_foot": true,
+      "keys": "lbracket",
+      "preset": "accept"
+    }
+  },
+  "groups": [],
+  "colors": {
+    "fg": [
+      242,
+      245,
+      248
+    ],
+    "info": [
+      174,
+      185,
+      197
+    ],
+    "dim": [
+      132,
+      144,
+      156
+    ],
+    "accent": [
+      108,
+      196,
+      245
+    ],
+    "warn": [
+      255,
+      196,
+      60
+    ],
+    "missile": [
+      255,
+      130,
+      20
+    ],
+    "alert": [
+      255,
+      95,
+      77
+    ],
+    "prompt": [
+      222,
+      160,
+      255
+    ]
+  },
+  "style": {
+    "plus_minus": "hollow_arrows",
+    "marks": "upright",
+    "black_marks": "12",
+    "groups": "edge_line"
+  },
+  "widgets": {
+    "top": [],
+    "middle": [],
+    "bottom": []
+  }
+}

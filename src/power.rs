@@ -195,8 +195,7 @@ impl GameWatch {
     }
 
     pub fn poll_once(st: &Mutex<Watch>) {
-        let found = procs::sc_running();
-        let started = if found == Some(true) { procs::sc_started_at() } else { None };
+        let (found, started) = procs::sc_now();
         let Some(found) = found else { return };
         let mut w = st.lock().unwrap();
         if found {

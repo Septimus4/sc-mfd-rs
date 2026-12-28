@@ -83,6 +83,12 @@ fn int(w: Wire) -> i64 {
     }
 }
 
+/// The kinds of field, by their number in a FileDescriptorProto.
+pub const TYPES: [&str; 19] = [
+    "?", "double", "float", "int64", "uint64", "int32", "fixed64", "fixed32", "bool", "string", "group", "message",
+    "bytes", "uint32", "enum", "sfixed32", "sfixed64", "sint32", "sint64",
+];
+
 #[derive(Debug, Clone)]
 pub struct Field {
     pub name: String,
@@ -106,6 +112,8 @@ impl MessageDesc {
 
 #[derive(Debug, Default)]
 pub struct EnumDesc {
+    /// what each value's name starts with, such as VEHICLE_COMPONENT_DEPLOYMENT_STATE_
+    prefix: String,
     pub name: String,
     pub values: Vec<(String, i32)>,
 }
@@ -166,6 +174,71 @@ impl Pool {
             }
         }
         Ok(())
+    }
+
+    /// Read a schema written the way `sctelemetry::describe` prints one: each thing's full name, one field a line.
+    pub fn from_text(text: &str) -> Result<Pool, String> {
+        let mut pool = Pool::default();
+        // (message, its fields), kept until every enum's name is known
+        let mut messages: Vec<(String, Vec<Field>)> = Vec::new();
+        let (mut kind, mut name) = ("", String::new());
+        let mut values: Vec<(String, i32)> = Vec::new();
+        for (n, line) in text.lines().enumerate() {
+            let bad = || format!("line {} of the schema isn't right: {line}", n + 1);
+            let line = line.trim();
+            let words: Vec<&str> = line.trim_end_matches(';').split_whitespace().collect();
+            match words.as_slice() {
+                [] => {}
+                [what @ ("service" | "message" | "enum"), of, "{"] => {
+                    (kind, name) = (what, of.to_string());
+                    match *what {
+                        "service" => drop(pool.services.insert(name.clone(), Vec::new())),
+                        "message" => messages.push((name.clone(), Vec::new())),
+                        _ => values.clear(),
+                    }
+                }
+                ["}"] => {
+                    if kind == "enum" {
+                        let short = name.rsplit('.').next().unwrap_or("").to_string();
+                        let desc =
+                            EnumDesc { prefix: prefix_of(&short), name: short, values: std::mem::take(&mut values) };
+                        pool.enums.insert(name.clone(), Arc::new(desc));
+                    }
+                    kind = "";
+                }
+                ["rpc", call, "returns", output] if kind == "service" => {
+                    let (method, input) = call.trim_end_matches(')').split_once('(').ok_or_else(bad)?;
+                    let output = output.trim_matches(|c| c == '(' || c == ')');
+                    pool.services.get_mut(&name).ok_or_else(bad)?.push(Method {
+                        name: method.into(),
+                        input: input.into(),
+                        output: output.into(),
+                    });
+                }
+                [value, "=", number] if kind == "enum" => {
+                    values.push((value.to_string(), number.parse().map_err(|_| bad())?));
+                }
+                [label @ .., ty, field, "=", number] if kind == "message" => {
+                    let scalar = TYPES.iter().position(|t| t == ty).unwrap_or(0) as u32;
+                    messages.last_mut().ok_or_else(bad)?.1.push(Field {
+                        name: field.to_string(),
+                        number: number.parse().map_err(|_| bad())?,
+                        label: if label == ["repeated"] { 3 } else { 1 },
+                        ty: scalar,
+                        type_name: if scalar == 0 { format!(".{ty}") } else { String::new() },
+                        presence: label == ["optional"],
+                    });
+                }
+                _ => return Err(bad()),
+            }
+        }
+        for (name, mut fields) in messages {
+            for f in fields.iter_mut().filter(|f| f.ty == 0) {
+                f.ty = if pool.enums.contains_key(&f.type_name) { 14 } else { 11 };
+            }
+            pool.messages.insert(name, Arc::new(MessageDesc { fields }));
+        }
+        Ok(pool)
     }
 
     fn add_message(&mut self, buf: &[u8], a: usize, b: usize, prefix: &str, proto3: bool) -> Result<(), String> {
@@ -236,6 +309,7 @@ impl Pool {
                 _ => {}
             }
         }
+        e.prefix = prefix_of(&e.name);
         self.enums.insert(format!("{prefix}.{}", e.name), Arc::new(e));
         Ok(())
     }
@@ -352,6 +426,21 @@ impl Msg {
         }
     }
 
+    /// A list of floats, packed (as proto3 sends them) or one by one.
+    pub fn floats(&self, name: &str) -> Vec<f64> {
+        let Some(f) = self.desc.field(name) else { return vec![] };
+        let one = |b: &[u8]| f32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f64;
+        let mut out = Vec::new();
+        for (_, w) in self.wire.iter().filter(|(n, _)| *n == f.number) {
+            match *w {
+                Wire::Len(a, b) => out.extend(self.data[a..b].as_chunks::<4>().0.iter().map(|b| one(b))),
+                Wire::I32(v) => out.push(f32::from_bits(v) as f64),
+                _ => {}
+            }
+        }
+        out
+    }
+
     pub fn i64(&self, name: &str) -> i64 {
         match self.last(name) {
             Some((f, Wire::Varint(v))) if f.ty == 17 || f.ty == 18 => ((v >> 1) as i64) ^ -((v & 1) as i64),
@@ -379,11 +468,17 @@ impl Msg {
 
     /// Short name of an enum field, e.g. 'DEPLOYED' for VEHICLE_COMPONENT_DEPLOYMENT_STATE_DEPLOYED.
     pub fn enum_name(&self, name: &str) -> String {
-        let (v, e) = self.enum_value(name);
-        let (Some(v), Some(e)) = (v, e) else { return "UNSPECIFIED".into() };
-        let prefix = split_camel(&e.name).iter().map(|w| w.to_uppercase()).collect::<Vec<_>>().join("_") + "_";
-        v.strip_prefix(&prefix).map(String::from).unwrap_or(v)
+        let desc = self.desc.field(name).and_then(|f| self.pool.enums.get(&f.type_name));
+        let number = self.i64(name) as i32;
+        let Some((e, value)) = desc.and_then(|e| Some((e, e.values.iter().find(|(_, n)| *n == number)?))) else {
+            return "UNSPECIFIED".into();
+        };
+        value.0.strip_prefix(&e.prefix).unwrap_or(&value.0).to_string()
     }
+}
+
+fn prefix_of(name: &str) -> String {
+    split_camel(name).iter().map(|w| w.to_uppercase()).collect::<Vec<_>>().join("_") + "_"
 }
 
 fn split_camel(name: &str) -> Vec<String> {

@@ -27,7 +27,7 @@ pub struct Kind {
 
 pub const AREAS: [Area; 3] = [
     Area { name: "top", title: "Top", start: 0.0810, end: 0.2456, width: 0.74 },
-    Area { name: "middle", title: "Middle", start: 0.26 + 12.0 / 768.0, end: 0.535, width: 0.74 },
+    Area { name: "middle", title: "Middle", start: 0.26 + 12.0 / 768.0, end: 0.645, width: 0.75 },
     Area { name: "bottom", title: "Bottom", start: 0.6600, end: 0.8300, width: 0.72 },
 ];
 pub const AREA_NAMES: [&str; 3] = ["top", "middle", "bottom"];
@@ -69,7 +69,7 @@ macro_rules! kind {
     };
 }
 
-pub const KINDS: [Kind; 20] = [
+pub const KINDS: [Kind; 26] = [
     kind!("ship", "Ship name", "The ship you're flying", "Ship", 0.044, 0.50),
     Kind {
         name: "warnings",
@@ -93,6 +93,23 @@ pub const KINDS: [Kind; 20] = [
     kind!("quantum", "Quantum", "Quantum fuel, the quantum drive's light, and JUMP during travel", "Ship", 0.090, 0.60),
     kind!("landing", "Landing", "Gear, VTOL and LANDED, then radar altitude and vertical speed", "Ship", 0.090, 0.62),
     kind!(
+        "mode",
+        "Master mode",
+        "NAV, SCM or stealth, and what your seat is set to (mining, scanning...)",
+        "Ship",
+        0.050,
+        0.62
+    ),
+    kind!(
+        "jump",
+        "Quantum jump",
+        "Spooling and calibration, then where you're going, how far it is and how long it takes",
+        "Ship",
+        0.112,
+        0.66
+    ),
+    kind!("shields", "Shields and hull", "Each shield face around the ship, and the hull", "Combat", 0.168, 0.70),
+    kind!(
         "weapons",
         "Weapons",
         "The fire preset, how many weapons are ready, gimbals and staggered fire",
@@ -108,9 +125,26 @@ pub const KINDS: [Kind; 20] = [
         0.046,
         0.62
     ),
-    kind!("place", "Location", "Who's in charge here, and LANDED", "Place", 0.042, 0.60, space 0.004),
+    kind!("where", "Where you are", "The place you're at, and its planet or system", "Place", 0.042, 0.68),
+    kind!("place", "Location", "Who's in charge here, your CrimeStat, and LANDED", "Place", 0.042, 0.60, space 0.004),
     kind!("status", "Zone and air", "Armistice, monitored space, air and temperature", "Place", 0.050, 0.68, space 0.0146),
     kind!("vitals", "Health and oxygen", "Works on foot too", "You", 0.092, 0.60),
+    kind!(
+        "body",
+        "Food and water",
+        "Hydration, nutrition, heart rate, body temperature and radiation",
+        "You",
+        0.138,
+        0.62
+    ),
+    kind!(
+        "contract",
+        "Contract",
+        "The contract you're tracking: what to do next, how far along it is, and the time left",
+        "You",
+        0.124,
+        0.70
+    ),
     kind!(
         "hangar",
         "Exec hangar",

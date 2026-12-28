@@ -1,0 +1,143 @@
+{
+  "format": 1,
+  "name": "FLY",
+  "view": "fly",
+  "buttons": {
+    "1": {
+      "label": "ATC",
+      "name": "ATC REQUEST",
+      "keys": "lalt+n",
+      "preset": "atc"
+    },
+    "2": {
+      "label": "NAV",
+      "name": "MASTER MODE",
+      "state": "nav_mode",
+      "keys": "",
+      "preset": "nav_mode"
+    },
+    "3": {
+      "label": "JUMP",
+      "name": "QUANTUM",
+      "keys": "",
+      "preset": "quantum"
+    },
+    "4": {
+      "label": "DOCK",
+      "name": "DOCKING",
+      "keys": "ralt+n",
+      "preset": "dock"
+    },
+    "6": {
+      "label": "GEAR",
+      "name": "LANDING GEAR",
+      "state": "gear",
+      "hold": "AUTO LAND",
+      "hold_alone": true,
+      "keys": "n",
+      "preset": "gear"
+    },
+    "7": {
+      "label": "VTOL",
+      "name": "VTOL",
+      "state": "vtol",
+      "keys": "k",
+      "preset": "vtol"
+    },
+    "8": {
+      "label": "WINGS",
+      "name": "SHIP TRANSFORM",
+      "state": "transform",
+      "keys": "lalt+k",
+      "preset": "transform"
+    },
+    "9": {
+      "label": "LIGHTS",
+      "name": "HEADLIGHTS",
+      "state": "lights",
+      "keys": "l",
+      "preset": "headlights"
+    },
+    "10": {
+      "label": "NIGHT",
+      "name": "LIGHT AMP",
+      "state": "light_amp",
+      "keys": "ralt+l",
+      "preset": "light_amp"
+    },
+    "16": {
+      "label": "REPAIR",
+      "name": "REPAIR ALL",
+      "in_game": true,
+      "preset": "repair"
+    },
+    "17": {
+      "label": "EJECT",
+      "name": "EJECT",
+      "confirm": true,
+      "keys": "ralt+y",
+      "preset": "eject"
+    },
+    "20": {
+      "label": "ACCEPT",
+      "name": "ACCEPT",
+      "on_foot": true,
+      "keys": "lbracket",
+      "preset": "accept"
+    }
+  },
+  "groups": [],
+  "colors": {
+    "fg": [
+      242,
+      245,
+      248
+    ],
+    "info": [
+      174,
+      185,
+      197
+    ],
+    "dim": [
+      132,
+      144,
+      156
+    ],
+    "accent": [
+      108,
+      196,
+      245
+    ],
+    "warn": [
+      255,
+      196,
+      60
+    ],
+    "missile": [
+      255,
+      130,
+      20
+    ],
+    "alert": [
+      255,
+      95,
+      77
+    ],
+    "prompt": [
+      222,
+      160,
+      255
+    ]
+  },
+  "style": {
+    "plus_minus": "hollow_arrows",
+    "marks": "upright",
+    "black_marks": "12",
+    "groups": "edge_line"
+  },
+  "widgets": {
+    "top": [],
+    "middle": [],
+    "bottom": []
+  }
+}

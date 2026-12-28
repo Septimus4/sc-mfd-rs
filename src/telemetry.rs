@@ -1,7 +1,8 @@
 //! Ship data for the pages: live from the game's telemetry stream when it is running, otherwise simulated so the
 //! pages still show something sensible. `source` says which ("TLM" live, "SIM" simulated).
 use crate::gamelog::pretty_ship;
-use crate::sctelemetry::{GameTelemetry, STALE_S};
+use crate::proto::Msg;
+use crate::sctelemetry::{Contract, GameTelemetry, STALE_S};
 use crate::ships::{title as ship_title, ShipList};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -78,6 +79,17 @@ pub struct Weapon {
     pub in_preset: bool,
 }
 
+/// The quantum drive, as the game's HUD shows it. Where it's going is the waypoint (ShipData::wp_name, wp_range).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Jump {
+    /// OFF, IDLE, ALIGNING, TRAVELING or COOLDOWN
+    pub state: String,
+    pub spool: f64,
+    pub calibration: f64,
+    /// seconds left, only while traveling
+    pub eta: Option<f64>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ShipData {
     pub source: &'static str,
@@ -126,6 +138,32 @@ pub struct ShipData {
     pub wp_name: Option<String>,
     pub wp_bearing: Option<f64>,
     pub wp_range: Option<f64>,
+    // ---- since 5.0; None (or empty) when the game doesn't say ----
+    /// MAIN MENU, LOADING or IN GAME
+    pub game_state: Option<&'static str>,
+    pub maker: Option<String>,
+    /// hull and shields, 0 to 1. The faces are front, back, left, right: 1 (a bubble), 2 or 4 of them
+    pub hull: Option<f64>,
+    pub shield: Option<f64>,
+    pub shield_faces: Vec<f64>,
+    /// NAV, SCM or STEALTH, and whether it has finished spooling
+    pub master_mode: Option<(&'static str, bool)>,
+    pub jump: Option<Jump>,
+    /// what your seat is set to: MINING, SALVAGE, SCANNING...
+    pub operator_mode: Option<String>,
+    /// from the star system down to where you are
+    pub place: Vec<String>,
+    pub jurisdiction: Option<String>,
+    pub armistice: Option<bool>,
+    pub crime: Option<u32>,
+    pub contract: Option<Contract>,
+    /// 0 to 1, 1 is full
+    pub food: Option<f64>,
+    pub water: Option<f64>,
+    pub body_temp: Option<f64>,
+    pub heart_rate: Option<f64>,
+    pub radiation: Option<f64>,
+    pub air_density: Option<f64>,
 }
 
 impl ShipData {
@@ -160,6 +198,7 @@ impl ShipData {
             "landed" => self.landed,
             "staggered_fire" => self.staggered_fire,
             "gimbals_locked" => self.gimbals_locked,
+            "nav_mode" => self.master_mode.map(|m| m.0 == "NAV"),
             _ => None,
         }
     }
@@ -173,12 +212,20 @@ impl ShipData {
             "landed" => self.landed = v,
             "staggered_fire" => self.staggered_fire = v,
             "gimbals_locked" => self.gimbals_locked = v,
+            "nav_mode" => {
+                self.master_mode = v.map(|nav| (if nav { "NAV" } else { "SCM" }, true));
+                self.nav = v == Some(true);
+            }
             _ => {}
         }
     }
 
-    /// True while landing gear, VTOL or the ship's transform is moving. Never in quantum travel.
+    /// True while landing gear, VTOL or the ship's transform is moving (never in quantum travel), or the master mode is
+    /// still spooling.
     pub fn transit_of(&self, key: &str) -> bool {
+        if key == "nav_mode" {
+            return self.master_mode.is_some_and(|m| !m.1);
+        }
         if self.quantum {
             return false;
         }
@@ -317,12 +364,15 @@ impl SimTelemetry {
         d.ext_temp = Some(-270.0 + 3.0 * (t / 50.0).sin());
         d.wp_name = Some("ARC-L1".into());
         d.wp_bearing = Some((318.0 + 25.0 * (t / 23.0).sin()).rem_euclid(360.0));
+        d.hull = Some(0.94);
+        d.shield_faces = vec![1.0, 0.8, 0.6 + 0.4 * (t / 11.0).sin().abs(), 1.0];
+        d.shield = Some(d.shield_faces.iter().sum::<f64>() / 4.0);
         d.wp_range = Some(38.0 * (1.0 - t.rem_euclid(240.0) / 240.0) + 0.4);
     }
 }
 
 /// The weapons frame: settings (staggered fire, gimbals), the fire preset, each weapon, and countermeasures left.
-fn read_weapons(guns: &crate::proto::Msg, d: &mut ShipData) {
+fn read_weapons(guns: &Msg, d: &mut ShipData) {
     if guns.has("settings") {
         let set = guns.msg("settings");
         d.staggered_fire = Some(set.bool("staggered_fire"));
@@ -389,12 +439,107 @@ impl Level {
     }
 }
 
+/// A number the game does give: not a stand-in for "none" (it has sent the largest float for an altitude in space).
+fn real(m: &Msg, name: &str) -> Option<f64> {
+    (m.has_field_named(name) && m.has(name)).then(|| m.f64(name)).filter(|v| v.is_finite() && v.abs() < 1e30)
+}
+
+/// A gauge as 0 to 1, or None without a maximum.
+fn gauge(m: &Msg, name: &str) -> Option<f64> {
+    let g = m.msg(name);
+    (m.has(name) && g.f64("max") > 0.0).then(|| (g.f64("current") / g.f64("max")).clamp(0.0, 1.0))
+}
+
+fn ratio(m: &Msg, name: &str) -> Option<f64> {
+    real(m, name).map(|v| v.clamp(0.0, 1.0))
+}
+
+/// A name as the MFD shows it, or None if it's empty.
+fn caps(name: String) -> Option<String> {
+    Some(name.trim().to_uppercase()).filter(|n| !n.is_empty())
+}
+
+/// What 5.0 says about the ship: hull, shields, the master mode and the quantum drive.
+fn read_ship_5(st: &Msg, d: &mut ShipData) {
+    d.maker = caps(st.str("manufacturer"));
+    d.hull = ratio(st, "health");
+    if st.has("shields") {
+        let sh = st.msg("shields");
+        d.shield = ratio(&sh, "level");
+        d.shield_faces = sh.floats("faces").into_iter().map(|v| v.clamp(0.0, 1.0)).collect();
+    }
+    if st.has("master_mode") {
+        let m = st.msg("master_mode");
+        d.master_mode = match m.enum_name("mode").as_str() {
+            "NAVIGATION" => Some("NAV"),
+            "SCM" => Some("SCM"),
+            "STEALTH" => Some("STEALTH"),
+            _ => None,
+        }
+        .map(|name| (name, m.bool("spooled")));
+    }
+    if st.has("quantum_travel") {
+        let q = st.msg("quantum_travel");
+        d.jump = Some(Jump {
+            state: q.enum_name("state"),
+            spool: ratio(&q, "spool_ratio").unwrap_or(0.0),
+            calibration: ratio(&q, "calibration_ratio").unwrap_or(0.0),
+            eta: real(&q, "eta_seconds").map(|s| s.max(0.0)),
+        });
+        if q.has("destination") {
+            d.wp_name = caps(q.msg("destination").str("display_name"));
+        }
+        d.wp_range = real(&q, "remaining_distance_m").map(|m| m.max(0.0) / 1000.0);
+    }
+}
+
+/// What 5.0 says about you: your seat's mode, where you are, CrimeStat, and how your body is doing.
+fn read_you_5(act: &Msg, d: &mut ShipData) {
+    let st = act.msg("state");
+    if st.has("operator_mode") {
+        d.operator_mode = Some(st.enum_name("operator_mode").replace('_', " "))
+            .filter(|m| !["UNSPECIFIED", "INACTIVE"].contains(&m.as_str()));
+    }
+    if st.has("location") {
+        let l = st.msg("location");
+        d.place = l.msgs("hierarchy").iter().filter_map(|p| caps(p.str("display_name"))).collect();
+        d.armistice = Some(l.bool("armistice_zone"));
+        if l.has("jurisdiction") {
+            d.jurisdiction = caps(l.msg("jurisdiction").str("display_name"));
+        }
+    }
+    if st.has_field_named("crime_stat") {
+        d.crime = Some(st.i64("crime_stat").max(0) as u32);
+    }
+    if act.has("vitals") {
+        let v = act.msg("vitals");
+        d.food = gauge(&v, "hunger");
+        d.water = gauge(&v, "thirst");
+        d.heart_rate = real(&v, "heart_rate").filter(|r| *r > 0.0);
+        if v.has("body_temperature") {
+            d.body_temp = real(&v.msg("body_temperature"), "current");
+        }
+    }
+    if act.has("environment") {
+        d.radiation = real(&act.msg("environment"), "ambient_radiation_rate");
+    }
+}
+
 fn on_off(v: Option<bool>) -> &'static str {
     if v.unwrap_or(false) {
         "on"
     } else {
         "off"
     }
+}
+
+const READ_AGAIN_S: f64 = 0.5;
+
+#[derive(Default)]
+struct Says {
+    nav: bool,
+    quantum: bool,
+    taken_over: bool,
 }
 
 pub struct LiveTelemetry {
@@ -412,6 +557,10 @@ pub struct LiveTelemetry {
     nav_left: f64,
     jump_left: f64,
     taken_left: f64,
+    /// the frame self.d was read from, how long ago that was, and what it said that's kept for a moment (see hold)
+    version: Option<u64>,
+    read_ago: f64,
+    says: Says,
 }
 
 impl LiveTelemetry {
@@ -431,6 +580,9 @@ impl LiveTelemetry {
             nav_left: 0.0,
             jump_left: 0.0,
             taken_left: 0.0,
+            version: None,
+            read_ago: 0.0,
+            says: Says::default(),
         };
         l.update(0.0);
         l
@@ -440,6 +592,7 @@ impl LiveTelemetry {
 impl Telemetry for LiveTelemetry {
     fn forget_names(&mut self) {
         self.named.clear();
+        self.version = None;
     }
 
     fn data(&self) -> &ShipData {
@@ -450,10 +603,11 @@ impl Telemetry for LiveTelemetry {
     }
 
     fn update(&mut self, dt: f64) {
-        self.sim.update(dt);
         let g = match &self.game {
             Some(g) if g.live() => g.clone(),
             _ => {
+                self.version = None;
+                self.sim.update(dt);
                 self.d = self.sim.d.clone();
                 self.d.source = "SIM";
                 self.d.live = false;
@@ -463,9 +617,32 @@ impl Telemetry for LiveTelemetry {
                 return;
             }
         };
+        // the game sends 20 frames a second and the MFDs may draw more often: each frame is only read once (and again
+        // now and then, because a part that's stopped coming goes stale)
+        let version = Some(g.version());
+        self.read_ago += dt;
+        if version != self.version || self.read_ago >= READ_AGAIN_S {
+            self.version = version;
+            self.read_ago = 0.0;
+            self.read(&g);
+        }
+        self.hold(dt);
+    }
+}
+
+impl LiveTelemetry {
+    /// Read the latest frame into self.d.
+    fn read(&mut self, g: &GameTelemetry) {
         let mut fresh = ShipData::new();
         fresh.source = "TLM";
         fresh.live = true;
+        fresh.game_state = g.frame("game", STALE_S).and_then(|m| match m.enum_name("state").as_str() {
+            "FRONT_END" => Some("MAIN MENU"),
+            "LOADING" => Some("LOADING"),
+            "IN_GAME" => Some("IN GAME"),
+            _ => None,
+        });
+        fresh.contract = g.contract();
         let act = g.frame("actor", STALE_S);
         if let Some(act) = act.as_ref().filter(|a| a.has("state")) {
             let st = act.msg("state");
@@ -497,6 +674,7 @@ impl Telemetry for LiveTelemetry {
             fresh.ship_alias = a;
             fresh.eject_seats = e;
             fresh.lights = Some(st.bool("lights_enabled"));
+            read_ship_5(&st, &mut fresh);
             if let Some(guns) = g.frame("weapons", STALE_S) {
                 read_weapons(&guns, &mut fresh);
             }
@@ -511,11 +689,12 @@ impl Telemetry for LiveTelemetry {
                 let ins = fl.msg("instruments");
                 fresh.heading = Some(ins.f64("heading").rem_euclid(360.0));
                 fresh.speed = Some(ins.f64("speed"));
-                fresh.altitude = Some(ins.f64("altitude"));
-                fresh.radar_alt = Some(ins.f64("radar_altitude"));
+                fresh.altitude = real(&ins, "altitude");
+                fresh.radar_alt = real(&ins, "radar_altitude");
+                fresh.air_density = real(&ins, "atmospheric_density");
                 fresh.vsi = Some(ins.f64("vertical_speed_indicator"));
                 fresh.h2 = self.levels[0].read(ins.f64("hydrogen_fuel"));
-                fresh.qt = self.levels[1].read(ins.f64("quantum_fuel"));
+                fresh.qt = real(&ins, "quantum_fuel").and_then(|v| self.levels[1].read(v));
                 if ins.has("g_meter") {
                     let gm = ins.msg("g_meter");
                     fresh.g = Some((gm.f64("current"), gm.f64("max")));
@@ -559,10 +738,11 @@ impl Telemetry for LiveTelemetry {
                     fresh.annun.get("QTM").map(|s| s.as_str()),
                 );
                 fresh.taken_over = t;
-                fresh.quantum = q;
+                // 5.0 says it outright; before that, it has to be worked out
+                fresh.quantum = fresh.jump.as_ref().map(|j| j.state == "TRAVELING").unwrap_or(q);
                 let line = format!(
                     "{}, jump: {}, the game flying it: {}, thrusters {}, light {}, shields {}, quantum drive light {}, ESP {}/{}, limiter {}/{} (setting/now)",
-                    fresh.ship.as_deref().unwrap_or("None"), if q { "yes" } else { "no" }, if t { "yes" } else { "no" },
+                    fresh.ship.as_deref().unwrap_or("None"), if fresh.quantum { "yes" } else { "no" }, if t { "yes" } else { "no" },
                     on_off(fresh.power.get("THR").copied()), fresh.annun.get("THR").map(|s| s.as_str()).unwrap_or("None"),
                     on_off(fresh.power.get("SHLD").copied()), fresh.annun.get("QTM").map(|s| s.as_str()).unwrap_or("None"),
                     on_off(Some(set.msg("ifcs_esp").bool("enabled"))), on_off(Some(set.msg("ifcs_esp").bool("active"))),
@@ -595,6 +775,7 @@ impl Telemetry for LiveTelemetry {
             }
         }
         if let Some(act) = &act {
+            read_you_5(act, &mut fresh);
             if act.has("environment") {
                 let env = act.msg("environment");
                 fresh.breathable = Some(env.bool("breathable_atmosphere"));
@@ -602,34 +783,31 @@ impl Telemetry for LiveTelemetry {
             }
             if act.has("vitals") {
                 let v = act.msg("vitals");
-                if v.has("health") && v.msg("health").f64("max") != 0.0 {
-                    fresh.health = Some(v.msg("health").f64("current") / v.msg("health").f64("max"));
-                }
-                if v.has("oxygen") && v.msg("oxygen").f64("max") != 0.0 {
-                    fresh.oxygen = Some(v.msg("oxygen").f64("current") / v.msg("oxygen").f64("max"));
-                }
+                fresh.health = gauge(&v, "health");
+                fresh.oxygen = gauge(&v, "oxygen");
             }
         }
-        if fresh.annun.get("QTM").map(|s| s.as_str()) == Some("NOMINAL") {
-            self.nav_left = NAV_HOLD_S;
-        } else if !fresh.annun.is_empty() {
-            self.nav_left = (self.nav_left - dt).max(0.0);
-        } else {
-            self.nav_left = 0.0;
-        }
-        fresh.nav = self.nav_left > 0.0;
-        if fresh.quantum {
-            self.jump_left = JUMP_HOLD_S;
-        } else {
-            self.jump_left = if fresh.ship.is_some() { (self.jump_left - dt).max(0.0) } else { 0.0 };
-        }
-        fresh.quantum = self.jump_left > 0.0;
-        if fresh.taken_over {
-            self.taken_left = JUMP_HOLD_S;
-        } else {
-            self.taken_left = if fresh.ship.is_some() { (self.taken_left - dt).max(0.0) } else { 0.0 };
-        }
-        fresh.taken_over = self.taken_left > 0.0;
+        let nav = match fresh.master_mode {
+            Some((mode, _)) => mode == "NAV",
+            None => fresh.annun.get("QTM").map(|s| s.as_str()) == Some("NOMINAL"),
+        };
+        self.says = Says { nav, quantum: fresh.quantum, taken_over: fresh.taken_over };
         self.d = fresh;
+    }
+
+    /// Some things are kept for a moment after the game stops saying them, so they don't flicker.
+    fn hold(&mut self, dt: f64) {
+        let left = |said: bool, applies: bool, hold: f64, left: f64| match (said, applies) {
+            (true, _) => hold,
+            (false, true) => (left - dt).max(0.0),
+            (false, false) => 0.0,
+        };
+        let (says, d) = (&self.says, &mut self.d);
+        self.nav_left = left(says.nav, !d.annun.is_empty(), NAV_HOLD_S, self.nav_left);
+        self.jump_left = left(says.quantum, d.ship.is_some(), JUMP_HOLD_S, self.jump_left);
+        self.taken_left = left(says.taken_over, d.ship.is_some(), JUMP_HOLD_S, self.taken_left);
+        d.nav = self.nav_left > 0.0;
+        d.quantum = self.jump_left > 0.0;
+        d.taken_over = self.taken_left > 0.0;
     }
 }

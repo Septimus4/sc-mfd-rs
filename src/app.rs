@@ -3,12 +3,12 @@
 use crate::alerts;
 use crate::book::{panel_popup, Book};
 use crate::canvas::{Blend, Rect, Rgb, Surface};
-use crate::checks;
 use crate::config;
 use crate::core::{new_crts, Args, Core, Label, Labels, Menu, PageId, Popup, Req, Stopwatch};
 
 use crate::effects::{self, FxState, Rng};
 use crate::gamelog::GameLog;
+use crate::glow::Glow;
 use crate::hangar::{self, HangarStatus};
 use crate::hw::{HwEvent, InputManager};
 use crate::keys::{KeySender, Keys, SharedKeys};
@@ -20,7 +20,7 @@ use crate::power::{reached_menu, GameWatch, PowerRules};
 use crate::release::{self, Releases};
 use crate::render::{
     apply_glow, inner_anchor, inner_edge_point, osb_anchor, osb_edge_point, osb_hit, rnd, Painter, BASE, BLACK_MARK_PX,
-    EDGE_LINE_PX, INVERSE, MARK_PX,
+    EDGE_LINE_PX, INVERSE, MARK_PX, TINT,
 };
 use crate::screen::{find_screen, Screen};
 use crate::sctelemetry::GameTelemetry;
@@ -39,7 +39,7 @@ use serde_json::json;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 pub const HELD_ACTIONS: [&str; 4] = ["power_off", "profile_1", "profile_2", "profile_3"];
 const NO_SCREEN_NOTICE_S: f64 = 5.0;
@@ -76,10 +76,11 @@ pub const EJECT_WATCH_S: f64 = 3.0;
 const SETTINGS_EVERY_S: f64 = 0.5;
 const SETTINGS_RESEND_S: f64 = 5.0;
 const FRAME_BANDS: [(f64, f64, f64); 3] = [(0.0, 10.0, 1.0), (12.0, 3.0, 0.6), (17.0, 3.0, 0.3)];
-const FRAME_PX: f64 = 20.0;
+/// FLY, SHIP and FIGHT use the whole screen, so theirs is only the solid band.
+const THIN_FRAME: [(f64, f64, f64); 1] = [(0.0, 8.0, 1.0)];
 const POPUP_AREA: (f64, f64, f64, f64) = (0.19, 0.537, 0.81, 0.650);
 pub const HIT_HOLD_S: f64 = 1.5;
-const WHITE_GLOW: [(&str, f64); 2] = [("prompt", 0.38), ("prompt_fill", 0.57)];
+const WHITE_GLOW: [(&str, f64); 2] = [("prompt", 0.18), ("prompt_fill", 0.27)];
 
 /// A whole number from a settings file, kept within its limits.
 fn whole(v: &Json, default: i64, lo: i64, hi: i64) -> i64 {
@@ -167,12 +168,18 @@ pub struct App {
     given_watch: Option<GameWatch>,
     /// the other WINCTRL panels (MCDU, UFC + HUD), run by the first MFD
     desk: Option<crate::desk::Desk>,
-    /// the last glow worked out: (strength, the page before it, the page after it). Most frames draw the same page as
-    /// the last one, and the glow is most of a frame's cost, so it's only worked out again when the page changed.
-    glow_cache: Option<(f64, Vec<u32>, Vec<u32>)>,
-    /// the last frame sent to the screen, and when: one that hasn't changed isn't sent again (but at least every
+    /// The page being drawn, its glow, and the finished picture. They're kept from frame to frame: only what changed is
+    /// worked out again, and nothing is copied when nothing did.
+    sym: Surface,
+    glow: Glow,
+    finished: Surface,
+    finish: Option<Finish>,
+    /// where the finished picture is on the panel (x, y, size), if that's what the panel shows
+    placed: Option<(i32, i32, i32)>,
+    /// the panel before this one, to draw the next on and to see whether it's any different
+    spare: Surface,
+    /// when a frame was last sent to the screen: one that hasn't changed isn't sent again (but at least every
     /// SHOW_AGAIN_S, in case the window was covered)
-    shown: Vec<u32>,
     shown_at: f64,
     /// for the debug log: what frames cost (see FrameStats)
     stats: FrameStats,
@@ -195,9 +202,11 @@ struct FrameStats {
     frames: u32,
     drawn: u32,
     glows: u32,
+    whole: u32,
     sent: u32,
     busy_s: f64,
     update_s: f64,
+    show_s: f64,
 }
 
 const STATS_S: f64 = 10.0;
@@ -205,22 +214,23 @@ const STATS_S: f64 = 10.0;
 /// A frame that hasn't changed is still sent to the screen this often.
 const SHOW_AGAIN_S: f64 = 1.0;
 
-/// The glow, worked out again only when the page under it (or its strength) changed since the last frame.
-/// True when it was worked out again.
-fn glow_cached(cache: &mut Option<(f64, Vec<u32>, Vec<u32>)>, sym: &mut Surface, strength: f64) -> bool {
-    if strength <= 0.0 {
-        return false;
-    }
-    if let Some((k, before, after)) = cache.as_ref() {
-        if *k == strength && before.len() == sym.px.len() && *before == sym.px {
-            sym.px.copy_from_slice(after);
-            return false;
-        }
-    }
-    let before = sym.px.clone();
-    apply_glow(sym, strength);
-    *cache = Some((strength, before, sym.px.clone()));
-    true
+/// How much of the finished page is different from the last one.
+#[derive(PartialEq)]
+enum New {
+    Nothing,
+    /// only where the glow says so (Glow::changed)
+    Parts,
+    All,
+}
+
+/// Everything that's put on a page after its glow, apart from messages. When this and the glow are the same as last
+/// time, so is the picture.
+#[derive(PartialEq)]
+struct Finish {
+    alert: bool,
+    soft_areas: Vec<(Rect, f64)>,
+    fx_boxes: Vec<(Rect, f64)>,
+    intensity: f64,
 }
 
 /// What every MFD shares. The first MFD makes it all; the others are given it (see App::shared).
@@ -309,7 +319,8 @@ impl App {
         let game_tlm = match &shared {
             Some(sh) => sh.game_tlm.clone(),
             None if tcfg["enabled"] != json!(false) => {
-                Some(GameTelemetry::new(tcfg["address"].as_str().unwrap_or("127.0.0.1:2942")))
+                let text = |key: &str| tcfg[key].as_str().unwrap_or("");
+                Some(GameTelemetry::new(text("address"), text("passphrase")))
             }
             None => None,
         };
@@ -415,8 +426,7 @@ impl App {
             settings_at: -99.0,
             settings_sent_at: -99.0,
             gamelog_problem: String::new(),
-            telemetry_check: Arc::new(Mutex::new((None, String::new()))),
-            telemetry_at: -99.0,
+            maker_colors: None,
             next_tray: 0.0,
             crt: crt_up,
             crt_off,
@@ -464,6 +474,7 @@ impl App {
             hint_paint,
             fx: FxState::new(fx_live),
             situation: Situation::new(),
+            story: Default::default(),
             auto_live: !snapshot,
             by_hand: None,
             panel_size: (768, 1024),
@@ -501,8 +512,12 @@ impl App {
             keys_handle,
             given_watch,
             desk: None,
-            glow_cache: None,
-            shown: Vec::new(),
+            sym: Surface::new(0, 0),
+            glow: Glow::default(),
+            finished: Surface::new(0, 0),
+            finish: None,
+            placed: None,
+            spare: Surface::new(0, 0),
             shown_at: f64::NEG_INFINITY,
             stats: FrameStats::default(),
             last_input: 0.0,
@@ -614,6 +629,7 @@ impl App {
         self.c.panel_size = (w, h);
         self.c.show_hidden_area = hidden_area;
         self.panel = Surface::new(w, h);
+        self.placed = None;
     }
 
     fn open_window(&mut self, mons: &[Monitor]) {
@@ -1018,6 +1034,11 @@ impl App {
     fn step_panel(&mut self, by: i32) {
         let pos = self.c.profile.to_string();
         let on_panel = self.c.page == PageId::Ship;
+        // on its own on this position, FLY, SHIP or FIGHT turns its own pages
+        if on_panel && self.pages.ship.view.is_some() && self.c.book.as_ref().is_some_and(|b| b.alone(&pos)) {
+            self.pages.ship.turn_page(&self.c, by);
+            return;
+        }
         if on_panel {
             self.c.by_hand = Some(self.c.situation.now.clone());
         }
@@ -1112,15 +1133,35 @@ impl App {
     /// Use a changed panel straight away.
     pub fn use_panel(&mut self, panel: &Json) {
         panel::apply(panel, &mut self.c.cfg);
-        if let Some(colors) = panel["colors"].as_object() {
+        self.recolor();
+        self.c.style = styles::clean(&panel["style"]);
+        self.pages.ship.reload(&mut self.c);
+    }
+
+    /// The panel's colors, and the accent of the ship's maker if there's one to show.
+    fn recolor(&mut self) {
+        let c = &mut self.c;
+        if let Some(colors) = c.cfg["colors"].as_object() {
             for (k, v) in colors {
-                if let Some(c) = crate::render::rgb_of(v) {
-                    self.c.paint.colors.insert(k.clone(), c);
+                if let Some(color) = crate::render::rgb_of(v) {
+                    c.paint.colors.insert(k.clone(), color);
                 }
             }
         }
-        self.c.style = styles::clean(&panel["style"]);
-        self.pages.ship.reload(&mut self.c);
+        for (name, color) in c.maker_colors.map(panel::maker_colors).unwrap_or_default() {
+            c.paint.colors.insert(name.to_string(), color);
+        }
+    }
+
+    /// With "ship_colors" on, the panel's accent is the color of whoever made the ship you're in.
+    fn follow_maker(&mut self) {
+        let on = self.c.cfg["ship_colors"]["enabled"] == json!(true);
+        let tel = self.c.tel();
+        let maker = tel.maker.as_deref().filter(|_| on && tel.live && tel.ship.is_some()).and_then(panel::maker);
+        if maker != self.c.maker_colors {
+            self.c.maker_colors = maker;
+            self.recolor();
+        }
     }
 
     /// Why the editor's preview can't be shown right now, or "".
@@ -1357,16 +1398,6 @@ impl App {
         self.c.popup_text("OPENING THE EDITOR\nON YOUR PC", 2.5);
     }
 
-    /// Is the game's telemetry switched on in Windows? It's asked again now and then.
-    fn check_telemetry_windows(&mut self) {
-        let now = util::mono();
-        if now - self.c.telemetry_at > SETTINGS_RESEND_S {
-            self.c.telemetry_at = now;
-            let on = checks::telemetry_enabled();
-            self.c.telemetry_check.lock().unwrap().0 = on;
-        }
-    }
-
     /// [(level, label), ...]: the screen's own brightness steps.
     fn backlight_steps(&self) -> Vec<(u32, String)> {
         let Some(screen) = &self.c.mfd_screen else { return vec![] };
@@ -1433,6 +1464,7 @@ impl App {
             "effects": effects::NAMES.iter().map(|n| (n.to_string(), json!(effects::on(c, n)))).collect::<serde_json::Map<_, _>>(),
             "link_style": effects::link_style(c), "link_styles": pairs(&effects::LINK_STYLES),
             "auto_panels": c.cfg["auto_panels"]["enabled"] != json!(false),
+            "ship_colors": c.cfg["ship_colors"]["enabled"] == json!(true),
             "hangar": Json::Null,
             "ships": {"use": *c.ship_list.use_.lock().unwrap(), "update": *c.ship_list.update.lock().unwrap(), "count": ships.len(),
                       "made": ships.made, "game": ships.game},
@@ -1479,7 +1511,6 @@ impl App {
             return;
         }
         self.c.settings_at = now;
-        self.check_telemetry_windows();
         let state = self.settings_state();
         if Some(&state) != self.c.settings_sent.as_ref()
             || found != self.c.settings_found
@@ -1522,22 +1553,6 @@ impl App {
             Some(g) => g.use_path(&path),
         }
         log::info!("Game.log: {}", if path.is_empty() { "found by itself" } else { "chosen in the editor" });
-    }
-
-    fn switch_telemetry_on(&self) {
-        let check = self.c.telemetry_check.clone();
-        std::thread::Builder::new()
-            .name("telemetry".into())
-            .spawn(move || {
-                let done = checks::turn_on_telemetry();
-                let note = if done {
-                    "Switched on. Restart the RSI Launcher, then the game."
-                } else {
-                    "Windows didn't allow it. Details are in my-setup\\scmfd.log."
-                };
-                *check.lock().unwrap() = (checks::telemetry_enabled(), note.to_string());
-            })
-            .ok();
     }
 
     fn wake_to_show(&mut self, now: f64) {
@@ -1626,6 +1641,10 @@ impl App {
             }
             "auto-panels" if value == "on" || value == "off" => {
                 self.c.cfg["auto_panels"]["enabled"] = json!(value == "on");
+                save(&self.c);
+            }
+            "ship-colors" if value == "on" || value == "off" => {
+                self.c.cfg["ship_colors"]["enabled"] = json!(value == "on");
                 save(&self.c);
             }
             "ships" | "ships-update" if value == "on" || value == "off" => {
@@ -1732,7 +1751,6 @@ impl App {
                     .ok();
             }
             "gamelog" => self.use_gamelog(value),
-            "telemetry-on" => self.switch_telemetry_on(),
             "restart" => start_program(&["--replace"]),
             "resume" => {
                 log::info!("the PC woke up");
@@ -1900,15 +1918,18 @@ impl App {
 
     fn update_alerts(&mut self) {
         let c = &mut self.c;
-        let annun = if c.tel.data().live { c.tel.data().annun.clone() } else { Default::default() };
-        let l = lit(annun.get("HIT")) || c.t < c.hit_test_until;
+        let (hit, incoming) = {
+            let d = c.tel.data();
+            (d.live && lit(d.annun.get("HIT")), d.live && lit(d.annun.get("MISL")))
+        };
+        let l = hit || c.t < c.hit_test_until;
         if l && c.alert_styles.hit == "blink" {
             c.hit_until = c.t + HIT_HOLD_S;
         } else if l && (!c.hit_lit || c.t - c.hit_at >= alerts::PULSE_S) {
             c.hit_pulse();
         }
         c.hit_lit = l;
-        let misl = lit(annun.get("MISL")) || c.t < c.misl_preview_until;
+        let misl = incoming || c.t < c.misl_preview_until;
         if !misl {
             c.misl_ignored = false;
         }
@@ -1917,7 +1938,7 @@ impl App {
 
     /// REFUEL COMPLETE from Game.log.
     fn update_news(&mut self) {
-        let Some(done) = self.c.gamelog.as_ref().and_then(|g| g.state().refuelled_at) else { return };
+        let Some(done) = self.c.gamelog.as_ref().and_then(|g| g.refuelled_at()) else { return };
         if Some(done) != self.c.refuel_seen {
             self.c.refuel_seen = Some(done);
             if util::now() - done < REFUEL_NEWS_S {
@@ -2360,18 +2381,19 @@ impl App {
             || self.animating()
             || self.c.mirroring
             || alert_color(&self.c).is_some();
+        let mut new = false;
         if !unseen && (busy || t - self.drawn_at >= IDLE_DRAW_S || t < self.drawn_at) {
-            self.render();
+            new = self.render();
             self.drawn_at = t;
             self.stats.drawn += 1;
         }
         let now = util::mono();
         if let Some(w) = &mut self.win {
-            if self.shown != self.panel.px || now - self.shown_at >= SHOW_AGAIN_S {
+            if new || now - self.shown_at >= SHOW_AGAIN_S {
                 w.present(&self.panel);
-                self.shown.clone_from(&self.panel.px);
                 self.shown_at = now;
                 self.stats.sent += 1;
+                self.stats.show_s += util::mono() - now;
             }
         }
         let st = &mut self.stats;
@@ -2380,8 +2402,8 @@ impl App {
         if now - st.since >= STATS_S {
             if st.since > 0.0 {
                 let secs = now - st.since;
-                log::debug!("MFD {}: {} updates, {} drawn, {} glows, {} sent in {secs:.0} s; {:.1}% of a core ({:.1}% updating)",
-                    self.c.station + 1, st.frames, st.drawn, st.glows, st.sent, 100.0 * st.busy_s / secs, 100.0 * st.update_s / secs);
+                log::debug!("MFD {}: {} updates, {} drawn, {} glows, {} whole, {} sent in {secs:.0} s; {:.1}% of a core ({:.1}% updating, {:.1}% sending)",
+                    self.c.station + 1, st.frames, st.drawn, st.glows, st.whole, st.sent, 100.0 * st.busy_s / secs, 100.0 * st.update_s / secs, 100.0 * st.show_s / secs);
             }
             *st = FrameStats { since: now, ..Default::default() };
         }
@@ -2428,11 +2450,18 @@ impl App {
             self.follow_book();
         }
         self.c.tel.update(dt);
+        self.follow_maker();
         self.update_eject();
         let changes = {
             let c = &mut self.c;
             c.situation.update(c.tel.data(), c.t)
         };
+        {
+            let c = &mut self.c;
+            let d = c.tel.data();
+            let (hit, missile) = (d.live && lit(d.annun.get("HIT")), d.live && lit(d.annun.get("MISL")));
+            c.story.update(d, c.t, hit || c.t < c.hit_test_until, missile || c.t < c.misl_preview_until);
+        }
         self.remember_ship();
         if self.c.book.is_some() {
             self.update_auto();
@@ -2509,13 +2538,46 @@ impl App {
 
     // ---- drawing ----
 
-    pub fn render(&mut self) {
-        self.panel.fill_all((0, 0, 0));
+    /// Draw what the screen should show now. False when that's the picture it already has.
+    pub fn render(&mut self) -> bool {
         let (vx, vy, s) = self.c.viewport();
+        let on = self.display_on() || self.page().force_on();
+        let moving = self.c.crt.active() || self.c.crt_off.active() || self.c.crt_down.active();
+        let was = self.placed.take();
+        if on && !moving && !self.c.mirroring {
+            let new = self.finish_page(s, alert_color(&self.c));
+            self.placed = Some((vx, vy, s));
+            if was == self.placed && new != New::All {
+                if new == New::Nothing {
+                    return false;
+                }
+                let (w, left) = (self.panel.w as usize, vx as usize);
+                for (y, (a, b)) in self.glow.changed().iter().enumerate().filter(|(_, (a, b))| a < b) {
+                    let (from, to) = (y * s as usize, (vy as usize + y) * w + left);
+                    self.panel.px[to + a..to + b].copy_from_slice(&self.finished.px[from + a..from + b]);
+                }
+                return true;
+            }
+        }
+        std::mem::swap(&mut self.panel, &mut self.spare);
+        if (self.panel.w, self.panel.h) != (self.spare.w, self.spare.h) {
+            self.panel = Surface::new(self.spare.w, self.spare.h);
+        }
+        self.redraw(vx, vy, s, on);
+        self.panel.px != self.spare.px
+    }
+
+    /// The whole panel, from nothing.
+    fn redraw(&mut self, vx: i32, vy: i32, s: i32, on: bool) {
+        self.panel.fill_all((0, 0, 0));
         if self.c.show_hidden_area {
             draw_hidden(&self.c, &mut self.panel, vx, vy, s);
         }
-        if !(self.display_on() || self.page().force_on()) {
+        if self.placed.is_some() {
+            self.panel.blit(&self.finished, vx, vy, Blend::Copy);
+            return;
+        }
+        if !on {
             return;
         }
         let alert = if self.c.mirroring { None } else { alert_color(&self.c) };
@@ -2526,7 +2588,7 @@ impl App {
         });
         match which {
             None => {
-                let page = if self.c.mirroring { self.mirror_page(s) } else { self.draw_page(s, alert) };
+                let page = self.mirror_page(s);
                 self.panel.blit(&page, vx, vy, Blend::Copy);
             }
             Some(i) => {
@@ -2572,7 +2634,20 @@ impl App {
     /// The finished page (glow and brightness included) for the visible square, with the alert frame around it if a
     /// color is given.
     pub fn draw_page(&mut self, s: i32, alert: Option<Rgb>) -> Surface {
-        let mut sym = Surface::new(s, s);
+        self.finish_page(s, alert);
+        self.placed = None; // it may not be the page the panel shows
+        self.finished.clone()
+    }
+
+    /// draw_page, into self.finished. Returns how much of it is new.
+    fn finish_page(&mut self, s: i32, alert: Option<Rgb>) -> New {
+        let mut sym = std::mem::replace(&mut self.sym, Surface::new(0, 0));
+        if sym.w == s {
+            sym.set_clip(None);
+            sym.px.fill(0);
+        } else {
+            sym = Surface::new(s, s);
+        }
         self.c.paint.scale.set(s as f64 / BASE);
         self.mix_white();
         self.c.soft_areas.borrow_mut().clear();
@@ -2591,20 +2666,56 @@ impl App {
         if let Some(col) = alert {
             draw_alert_frame(c, &mut sym, s, col);
         }
-        if glow_cached(&mut self.glow_cache, &mut sym, c.glow) {
-            self.stats.glows += 1;
+        let glowed = self.glow.apply(&sym, c.glow);
+        self.sym = sym;
+        self.stats.glows += glowed as u32;
+        let finish = Finish {
+            alert: alert.is_some(),
+            soft_areas: c.soft_areas.borrow().clone(),
+            fx_boxes: c.fx_boxes.borrow().clone(),
+            intensity: self.intensity(),
+        };
+        let message = page.menu().is_some() || c.popup_showing();
+        if !message && self.finish.as_ref() == Some(&finish) {
+            if !glowed {
+                return New::Nothing;
+            }
+            // nothing else has changed, so only what the glow changed has to be done again
+            if !finish.alert {
+                let (level, inside) = (dim_level(finish.intensity), Rect::new(0, 0, s, s));
+                for (y, (a, b)) in self.glow.changed().iter().enumerate().filter(|(_, (a, b))| a < b) {
+                    let (from, to) = (y * s as usize + a, y * s as usize + b);
+                    let row = &mut self.finished.px[from..to];
+                    row.copy_from_slice(&self.glow.picture()[from..to]);
+                    dim_places(row, *a, y as i32, &finish.soft_areas, &finish.fx_boxes, &inside);
+                    if let Some(k) = level {
+                        crate::canvas::scale_row(row, k as u32);
+                    }
+                }
+                return New::Parts;
+            }
         }
+        if self.finished.w != s {
+            self.finished = Surface::new(s, s);
+        }
+        let out = &mut self.finished;
+        out.px.copy_from_slice(self.glow.picture());
         if alert.is_some() {
-            clear_frame_gaps(&mut sym, s);
+            clear_frame_gaps(c, out, s);
         }
-        for (r, level) in c.soft_areas.borrow().iter() {
-            let m = util::pyround(255.0 * level) as u8;
-            sym.fill_blend((m, m, m), Some(*r), Blend::Mult);
+        let mut inside = Rect::new(0, 0, s, s);
+        if alert.is_some() {
+            let edge = rnd(frame_px(c) * s as f64 / BASE);
+            inside = inside.inflate(-2 * edge, -2 * edge);
         }
-        dim_fx(c, &mut sym, s, alert.is_some());
-        draw_popup(c, page, &mut sym, s);
-        dim_to(&mut sym, self.intensity());
-        sym
+        for (y, row) in out.px.chunks_exact_mut(s as usize).enumerate() {
+            dim_places(row, 0, y as i32, &finish.soft_areas, &finish.fx_boxes, &inside);
+        }
+        draw_popup(c, page, out, s);
+        dim_to(out, finish.intensity);
+        self.finish = (!message).then_some(finish);
+        self.stats.whole += 1;
+        New::All
     }
 
     /// The alert frame by itself, over the startup animation, so neither one hides the other.
@@ -2613,9 +2724,9 @@ impl App {
         let mut frame = Surface::new(s, s);
         draw_alert_frame(&self.c, &mut frame, s, color);
         apply_glow(&mut frame, self.c.glow);
-        clear_frame_gaps(&mut frame, s);
+        clear_frame_gaps(&self.c, &mut frame, s);
         dim_to(&mut frame, self.intensity());
-        ring(target, s, 0.0, FRAME_PX, (0, 0, 0));
+        ring(target, s, 0.0, frame_px(&self.c), (0, 0, 0));
         target.blit(&frame, 0, 0, Blend::Add);
     }
 
@@ -2702,31 +2813,54 @@ pub fn misl_button(c: &Core, page: &dyn Page) -> bool {
     c.misl_alert && !page.exclusive() && page.menu_button() && !page.labels(c).contains_key(&18)
 }
 
+/// What the brightness multiplies each color by (of 255), or None at full brightness.
+fn dim_level(f: f64) -> Option<u8> {
+    (f < 0.995).then(|| (255.0 * f).clamp(0.0, 255.0) as u8)
+}
+
 fn dim_to(surf: &mut Surface, f: f64) {
-    if f < 0.995 {
-        let m = (255.0 * f).clamp(0.0, 255.0) as u8;
+    if let Some(m) = dim_level(f) {
         surf.fill_blend((m, m, m), None, Blend::Mult);
     }
 }
 
-/// Dim the labels an effect has chosen, after the glow. Where two overlap, the later one counts.
-fn dim_fx(c: &Core, sym: &mut Surface, s: i32, alert: bool) {
-    let boxes = c.fx_boxes.borrow();
-    if boxes.is_empty() {
-        return;
+/// The dimmer places of row y, on part of that row that starts at x0: the widgets' softer areas, and the buttons that an
+/// animation is dimming (where those overlap, the last one counts).
+fn dim_places(row: &mut [u32], x0: usize, y: i32, soft: &[(Rect, f64)], boxes: &[(Rect, f64)], inside: &Rect) {
+    let x1 = x0 + row.len();
+    let part = |r: &Rect| {
+        let (a, b) = ((r.x.max(0) as usize).max(x0), (r.right().max(0) as usize).min(x1));
+        ((r.y..r.bottom()).contains(&y) && a < b).then(|| a - x0..b - x0)
+    };
+    for (r, level) in soft {
+        if let Some(at) = part(r) {
+            crate::canvas::scale_row(&mut row[at], util::pyround(255.0 * level) as u8 as u32);
+        }
     }
-    let mut mask = Surface::new(s, s);
-    mask.fill_all((255, 255, 255));
-    let mut inside = Rect::new(0, 0, s, s);
-    if alert {
-        let edge = rnd(FRAME_PX * s as f64 / BASE);
-        inside = inside.inflate(-2 * edge, -2 * edge);
+    let here = |(r, level): &(Rect, f64)| Some((part(&r.clip(inside))?, util::pyround(255.0 * level) as u8 as u32));
+    for (i, one) in boxes.iter().enumerate() {
+        let Some((at, k)) = here(one) else { continue };
+        // the pixels no later box has
+        let mut from = at.start;
+        while from < at.end {
+            let mut to = at.end;
+            let mut taken = None;
+            for (other, _) in boxes[i + 1..].iter().filter_map(here) {
+                if other.contains(&from) {
+                    taken = taken.max(Some(other.end));
+                } else if other.start > from {
+                    to = to.min(other.start);
+                }
+            }
+            match taken {
+                Some(end) => from = end,
+                None => {
+                    crate::canvas::scale_row(&mut row[from..to], k);
+                    from = to;
+                }
+            }
+        }
     }
-    for (r, level) in boxes.iter() {
-        let m = util::pyround(255.0 * level) as u8;
-        mask.fill((m, m, m), r.clip(&inside));
-    }
-    sym.blit(&mask, 0, 0, Blend::Mult);
 }
 
 /// Faint static, a rolling band, and SIGNAL LOST.
@@ -2773,6 +2907,9 @@ fn draw_mark(p: &Painter, sym: &mut Surface, ex: f64, ey: f64, side: char, black
 
 /// The labels beside the buttons, their marks, and the corners (NO MFD, the clock).
 fn draw_frame(c: &Core, page: &dyn Page, sym: &mut Surface, s: i32) {
+    if page.own_frame() {
+        return;
+    }
     let p = &c.paint;
     let sf = s as f64;
     let lay = c.osb_layout();
@@ -2838,7 +2975,14 @@ fn draw_frame(c: &Core, page: &dyn Page, sym: &mut Surface, s: i32) {
             } else if let Some(look) = &look {
                 p.symbol(sym, &text, (x, y), color.as_str(), anchor, inverse, look);
             } else {
-                p.text(sym, &text, (x, y), fs, color.as_str(), anchor, if inverse { INVERSE } else { 0 });
+                // a lit button is a tinted tile; a full block is for a press, or something that needs you
+                let loud = ["warn", "alert", "missile", "prompt", "prompt_fill"].contains(&color.as_str());
+                let look = match (inverse, boxed && !flash && !loud) {
+                    (true, true) => TINT,
+                    (true, false) => INVERSE,
+                    _ => 0,
+                };
+                p.text(sym, &text, (x, y), fs, color.as_str(), anchor, look);
             }
             if k > 0.0 {
                 let (w, h) = if look.is_none() && !bent { p.measure(&text, fs) } else { (p.px(44.0), p.px(44.0)) };
@@ -3007,6 +3151,20 @@ fn alert_color(c: &Core) -> Option<Rgb> {
     Some(if k >= 1.0 { col } else { shade(col, k) })
 }
 
+/// The bands of the alert frame on this page.
+fn frame_bands(c: &Core) -> &'static [(f64, f64, f64)] {
+    if c.page == PageId::Ship && c.cfg["ship_page"]["view"].is_string() {
+        &THIN_FRAME
+    } else {
+        &FRAME_BANDS
+    }
+}
+
+/// How far the alert frame comes in from the edge.
+fn frame_px(c: &Core) -> f64 {
+    frame_bands(c).last().map(|b| b.0 + b.1).unwrap_or(0.0)
+}
+
 fn ring(sym: &mut Surface, s: i32, offset: f64, width: f64, color: Rgb) {
     let o = rnd(offset * s as f64 / BASE);
     let w = rnd(width * s as f64 / BASE).max(1);
@@ -3015,8 +3173,8 @@ fn ring(sym: &mut Surface, s: i32, offset: f64, width: f64, color: Rgb) {
 
 /// Solid band whose inner edge breaks up into dimmer and dimmer lines, on black. Then the brighter parts.
 fn draw_alert_frame(c: &Core, sym: &mut Surface, s: i32, color: Rgb) {
-    ring(sym, s, 0.0, FRAME_PX, (0, 0, 0));
-    for (offset, width, level) in FRAME_BANDS {
+    ring(sym, s, 0.0, frame_px(c), (0, 0, 0));
+    for (offset, width, level) in frame_bands(c).iter().copied() {
         ring(sym, s, offset, width, shade(color, level));
     }
     let Some((col, _, parts)) = alert_look(c) else { return };
@@ -3024,7 +3182,7 @@ fn draw_alert_frame(c: &Core, sym: &mut Surface, s: i32, color: Rgb) {
         return;
     }
     let sf = s as f64;
-    for (offset, width, band) in FRAME_BANDS {
+    for (offset, width, band) in frame_bands(c).iter().copied() {
         let (o, w) = (rnd(offset * sf / BASE), rnd(width * sf / BASE).max(1));
         let length = (s - 2 * o) as f64;
         for (start, end, level) in &parts {
@@ -3046,8 +3204,8 @@ fn draw_alert_frame(c: &Core, sym: &mut Surface, s: i32, color: Rgb) {
 }
 
 /// The glow bleeds into the gaps between the lines; make them black again.
-fn clear_frame_gaps(sym: &mut Surface, s: i32) {
-    for pair in FRAME_BANDS.windows(2) {
+fn clear_frame_gaps(c: &Core, sym: &mut Surface, s: i32) {
+    for pair in frame_bands(c).windows(2) {
         let ((offset, width, _), (following, _, _)) = (pair[0], pair[1]);
         ring(sym, s, offset + width, following - offset - width, (0, 0, 0));
     }
@@ -3083,31 +3241,6 @@ fn draw_hidden(c: &Core, panel: &mut Surface, vx: i32, vy: i32, s: i32) {
 mod bench {
     use super::*;
 
-    #[test]
-    fn a_cached_glow_is_the_same_as_a_new_one() {
-        let page = |shade: u32| {
-            let mut s = Surface::new(90, 90);
-            for (i, p) in s.px.iter_mut().enumerate() {
-                *p = if (i / 7) % 5 == 0 { shade } else { 0 };
-            }
-            s
-        };
-        let fresh = |shade: u32, k: f64| {
-            let mut s = page(shade);
-            apply_glow(&mut s, k);
-            s.px
-        };
-        let mut cache = None;
-        for (shade, k) in [(0x00ff00, 1.0), (0x00ff00, 1.0), (0x00ff00, 0.5), (0xff0000, 0.5), (0xff0000, 0.5)] {
-            let mut s = page(shade);
-            glow_cached(&mut cache, &mut s, k);
-            assert!(s.px == fresh(shade, k), "glow {shade:06x} at {k}");
-        }
-        let mut off = page(0x00ff00);
-        glow_cached(&mut cache, &mut off, 0.0);
-        assert!(off.px == page(0x00ff00).px, "no glow at 0");
-    }
-
     /// Every page draws without a crash and shows something: the drawing code's smoke test.
     #[test]
     fn every_page_draws() {
@@ -3124,6 +3257,111 @@ mod bench {
             let lit = app.panel.px.iter().filter(|p| **p & 0xffffff != 0).count();
             assert!(lit > 1000, "{id:?} drew almost nothing ({lit} pixels)");
         }
+        app.shutdown();
+    }
+
+    /// Dimming part of a row gives what dimming the whole screen through a mask does, wherever the boxes overlap.
+    #[test]
+    fn dimmer_places_are_the_same_as_with_a_mask() {
+        let (w, h) = (90, 40);
+        let mut rng = Rng::new(7);
+        for round in 0..200 {
+            let mut page = Surface::new(w, h);
+            page.px.iter_mut().for_each(|p| *p = rng.range(0, 0xFF_FFFF) as u32);
+            let mut some = |n: i32| -> Vec<(Rect, f64)> {
+                let mut one = || Rect::new(rng.range(-20, w), rng.range(-10, h), rng.range(1, 50), rng.range(1, 25));
+                let rects: Vec<Rect> = (0..n).map(|_| one()).collect();
+                rects.into_iter().map(|r| (r, rng.uniform(0.0, 1.0))).collect()
+            };
+            let (soft, boxes) = (some(round % 3), some(round % 6));
+            let inside = Rect::new(0, 0, w, h).inflate(-2 * (round % 4), -2 * (round % 4));
+            let grey = |level: f64| [util::pyround(255.0 * level) as u8; 3].into();
+            let mut wanted = page.clone();
+            for (r, level) in &soft {
+                wanted.fill_blend(grey(*level), Some(*r), Blend::Mult);
+            }
+            let mut mask = Surface::new(w, h);
+            mask.fill_all((255, 255, 255));
+            for (r, level) in &boxes {
+                mask.fill(grey(*level), r.clip(&inside));
+            }
+            wanted.blit(&mask, 0, 0, Blend::Mult);
+            let (a, b) = (round as usize % 40, 90 - round as usize % 37);
+            for y in 0..h as usize {
+                let at = y * w as usize + a..y * w as usize + b;
+                dim_places(&mut page.px[at.clone()], a, y as i32, &soft, &boxes, &inside);
+                assert!(page.px[at.clone()] == wanted.px[at], "round {round}, row {y}");
+            }
+        }
+    }
+
+    /// Drawing only what changed gives the same screen as drawing it all, whatever changes.
+    #[test]
+    fn a_part_redrawn_is_the_same_as_all_of_it() {
+        use crate::preview::MadeUpShip;
+        let args = Args { snapshot: Some("test".into()), ..Default::default() };
+        let mut app =
+            App::new(args, config::with_defaults(&json!({})), Some(Box::new(crate::keys::Recorder::default())), None);
+        app.start();
+        let mut ship = MadeUpShip::new();
+        ship.named("F7A", "Anvil", "jump");
+        app.c.tel = Box::new(ship);
+        app.goto(PageId::Ship, false);
+        // with dimmer areas on it (the exec hangar's), then as it is
+        let mut flight = crate::panel::ready_made("mixed").unwrap();
+        flight["widgets"] = json!({"top": [{"type": "heading"}, {"type": "flight"}],
+            "middle": [{"type": "landing"}, {"type": "warnings"}], "bottom": [{"type": "quantum"}, {"type": "fuel"}]});
+        let mut hangar = flight.clone();
+        hangar["widgets"]["bottom"] = json!([{"type": "hangar"}]);
+        app.use_panel(&hangar);
+        let (mut parts, mut soft, mut views) = (0, 0, 0);
+        for step in 0..150 {
+            app.c.tel.as_any().downcast_mut::<MadeUpShip>().unwrap().set_speed((step * 37 % 1500) as f64);
+            match step {
+                10 => app.c.brt = 0.4,
+                20 => app.c.popup_text("HELLO", 0.3),
+                30 => app.c.misl_preview_until = app.c.t + 0.5,
+                45 => app.goto(PageId::Hsi, false),
+                50 => {
+                    app.use_panel(&flight);
+                    app.goto(PageId::Ship, false);
+                }
+                // the pages that change with the flight
+                80 => app.use_panel(&crate::panel::ready_made("fly").unwrap()),
+                105 => app.use_panel(&crate::panel::ready_made("fight").unwrap()),
+                130 => app.use_panel(&crate::panel::ready_made("ship").unwrap()),
+                _ => {}
+            }
+            app.update(0.1);
+            let before = app.panel.px.clone();
+            let whole = app.stats.whole;
+            let new = app.render();
+            assert_eq!(new, app.panel.px != before, "step {step}: whether it's new");
+            let part = new && app.stats.whole == whole;
+            parts += part as u32;
+            views += (part && step > 80) as u32;
+            soft += (part && !app.c.soft_areas.borrow().is_empty()) as u32;
+            // drawn again from nothing, with the app's own kept pictures put back afterwards
+            let same = |app: &mut App| {
+                let quick = app.panel.px.clone();
+                let kept = (app.placed.take(), app.finish.take(), std::mem::take(&mut app.glow));
+                let finished = app.finished.clone();
+                app.render();
+                let same = app.panel.px == quick;
+                (app.placed, app.finish, app.glow) = kept;
+                app.finished = finished;
+                app.panel.px = quick;
+                same
+            };
+            // the hangar's countdown can go on by a second in between; anything really left over is still there after
+            // another go
+            if !same(&mut app) {
+                app.render();
+                assert!(same(&mut app), "step {step} isn't the same picture");
+            }
+        }
+        assert!(parts > 20 && soft > 10, "only {parts} frames were drawn in part, {soft} of them with dimmer areas");
+        assert!(views > 20, "only {views} frames of FLY, SHIP and FIGHT were drawn in part");
         app.shutdown();
     }
 
@@ -3174,6 +3412,225 @@ mod bench {
         app.shutdown();
     }
 
+    /// What a scene is made of: the ship before, and how it changes, on the way to one picture.
+    type Change = fn(&mut crate::telemetry::ShipData);
+
+    /// Every page of FLY, SHIP and FIGHT, reached the way a flight does: (its name, the panel, before, after, seconds
+    /// between the change and the picture).
+    fn scenes() -> Vec<(&'static str, &'static str, Change, Change, f64)> {
+        use crate::telemetry::{Jump, ShipData};
+        fn all(d: &mut ShipData, on: bool) {
+            d.power.values_mut().for_each(|v| *v = on);
+        }
+        fn parked(d: &mut ShipData) {
+            all(d, false);
+            (d.landed, d.gear, d.radar_alt) = (Some(true), Some("DEPLOYED".into()), Some(0.0));
+            (d.speed, d.vsi, d.g) = (Some(0.0), Some(0.0), Some((1.0, 1.0)));
+        }
+        fn low(d: &mut ShipData, alt: f64, vsi: f64) {
+            (d.gear, d.radar_alt, d.vsi) = (Some("DEPLOYED".into()), Some(alt), Some(vsi));
+            (d.speed, d.lights) = (Some(14.0), Some(true));
+        }
+        fn nav(d: &mut ShipData) {
+            (d.master_mode, d.nav) = (Some(("NAV", true)), true);
+            for k in ["WPN", "SHLD"] {
+                d.power.insert(k.into(), false);
+            }
+            (d.speed, d.altitude) = (Some(1204.0), Some(21_000.0));
+            (d.wp_name, d.wp_range) = (Some("CRUSADER".into()), Some(31.4e6));
+            d.place = ["STANTON", "MICROTECH"].map(String::from).to_vec();
+        }
+        fn jump(d: &mut ShipData, state: &str) {
+            nav(d);
+            d.jump = Some(Jump { state: state.into(), spool: 1.0, calibration: 0.62, eta: Some(204.0) });
+        }
+        fn hurt(d: &mut ShipData) {
+            (d.shield, d.shield_faces, d.hull) = (Some(0.39), vec![0.7, 0.55, 0.0, 0.3], Some(0.42));
+            (d.h2, d.boost) = (Some(0.31), Some((false, Some(0.35))));
+            (d.decoys, d.noise) = (Some(11), Some(2));
+            d.weapons[3].ready = false;
+        }
+        fn foot(d: &mut ShipData) {
+            (d.ship, d.on_foot, d.locomotion) = (None, Some(true), Some("ON_FOOT".into()));
+            (d.water, d.health, d.oxygen) = (Some(0.22), Some(0.82), Some(0.93));
+            (d.armistice, d.breathable) = (Some(true), Some(true));
+        }
+        let same: Change = |_| {};
+        let hit: Change = |d| {
+            hurt(d);
+            d.annun.insert("MISL".into(), "MAJOR_FLASHING".into());
+        };
+        vec![
+            ("FlyParked", "fly", parked, same, 1.0),
+            (
+                "FlyTakeoff",
+                "fly",
+                parked,
+                |d| {
+                    all(d, true);
+                    d.landed = Some(false);
+                    low(d, 12.0, 6.0);
+                },
+                3.0,
+            ),
+            (
+                "FlyCruise",
+                "fly",
+                |d| {
+                    nav(d);
+                    d.gear = Some("DEPLOYED".into());
+                    d.power.insert("SHLD".into(), false);
+                },
+                |d| d.gear = Some("RETRACTED".into()),
+                5.0,
+            ),
+            ("FlyAlign", "fly", nav, |d| jump(d, "ALIGNING"), 3.0),
+            (
+                "FlyTravel",
+                "fly",
+                |d| jump(d, "ALIGNING"),
+                |d| {
+                    // the first time round it's the start of the jump
+                    let far = d.wp_range;
+                    jump(d, "TRAVELING");
+                    d.wp_range = far.map(|_| 31.4e6);
+                },
+                6.0,
+            ),
+            ("FlyFight", "fly", same, hit, 0.3),
+            ("FlyLanding", "fly", |d| low(d, 80.0, -3.0), |d| low(d, 38.0, -12.0), 3.0),
+            (
+                "ShipStart",
+                "ship",
+                |d| {
+                    parked(d);
+                    d.power.insert("PWR".into(), true);
+                    d.power.insert("LIFE".into(), true);
+                    (d.doors_open, d.doors_locked) = (Some(true), Some(false));
+                },
+                same,
+                1.0,
+            ),
+            ("ShipNormal", "ship", |d| d.doors_locked = Some(false), |d| d.doors_locked = Some(true), 6.0),
+            ("ShipNav", "ship", same, nav, 6.0),
+            (
+                "ShipDamage",
+                "ship",
+                same,
+                |d| {
+                    hurt(d);
+                    d.power.insert("THR".into(), false);
+                    d.annun.insert("COOL".into(), "MINOR_ON".into());
+                },
+                3.0,
+            ),
+            (
+                "FightReady",
+                "fight",
+                nav,
+                |d| {
+                    d.master_mode = Some(("SCM", true));
+                    d.nav = false;
+                    all(d, true);
+                },
+                6.0,
+            ),
+            ("FightAttack", "fight", same, hit, 0.3),
+            ("FightNav", "fight", same, nav, 6.0),
+            ("FightParked", "fight", parked, same, 1.0),
+            ("FootPlace", "fly", same, foot, 3.0),
+            ("FootBody", "ship", same, foot, 3.0),
+            ("FootHangar", "fight", same, foot, 3.0),
+        ]
+    }
+
+    fn go_through(app: &mut App, panel: &str, before: Change, after: Change, wait: f64) {
+        app.c.story.reset();
+        app.c.popup = None;
+        app.c.hit_until = -1.0;
+        app.c.situation.reset();
+        app.c.tel = Box::new(crate::preview::MadeUpShip::new());
+        app.goto(PageId::Ship, false);
+        let mut panel = crate::panel::ready_made(panel).unwrap();
+        for b in panel["buttons"].as_object_mut().unwrap().values_mut().filter(|b| b["keys"] == json!("")) {
+            b["keys"] = json!("f9");
+        }
+        app.use_panel(&panel);
+        for (change, secs) in [(before, 1.0), (after, wait)] {
+            let ship = app.c.tel.as_any().downcast_mut::<crate::preview::MadeUpShip>().unwrap();
+            change(ship.data_mut());
+            for _ in 0..(secs * 10.0_f64).round() as u32 {
+                app.pages.ship.fg_ok = true;
+                app.pages.ship.next_fg = f64::MAX;
+                app.update(0.1);
+            }
+        }
+        effects::reset(&mut app.c);
+    }
+
+    /// Pictures of every page of FLY, SHIP and FIGHT: cargo test --release view_screens -- --ignored
+    /// They're written to SCMFD_SCREENS, or target/screens.
+    #[test]
+    #[ignore]
+    fn view_screens() {
+        let out = std::path::PathBuf::from(std::env::var("SCMFD_SCREENS").unwrap_or("target/screens".into()));
+        std::fs::create_dir_all(&out).unwrap();
+        let args = Args { snapshot: Some("screens".into()), ..Default::default() };
+        let mut cfg = config::with_defaults(&json!({}));
+        cfg["display"]["viewport"] = json!([0, 0, 768]);
+        cfg["display"]["clock"] = json!("24h");
+        let mut app = App::new(args, cfg, Some(Box::new(crate::keys::Recorder::default())), None);
+        app.start();
+        app.c.panel_size = (768, 1024);
+        app.panel = Surface::new(768, 1024);
+        app.spare = Surface::new(768, 1024);
+        for (name, panel, before, after, wait) in scenes() {
+            go_through(&mut app, panel, before, after, wait);
+            app.render();
+            let (x, y, s) = app.c.viewport();
+            std::fs::write(out.join(format!("{name}.png")), app.panel.sub(Rect::new(x, y, s, s)).png()).unwrap();
+        }
+    }
+
+    /// Pictures of the ready-made panels for a few makers' ships, to look at: cargo test --release screens -- --ignored
+    /// They're written to SCMFD_SCREENS, or target/screens.
+    #[test]
+    #[ignore]
+    fn screens() {
+        use crate::preview::MadeUpShip;
+        let out = std::path::PathBuf::from(std::env::var("SCMFD_SCREENS").unwrap_or("target/screens".into()));
+        std::fs::create_dir_all(&out).unwrap();
+        let args = Args { snapshot: Some("screens".into()), ..Default::default() };
+        let mut app =
+            App::new(args, config::with_defaults(&json!({})), Some(Box::new(crate::keys::Recorder::default())), None);
+        app.start();
+        let shoot = |app: &mut App, name: &str| {
+            app.update(0.1);
+            app.pages.ship.fg_ok = true;
+            app.render();
+            let (x, y, s) = app.c.viewport();
+            std::fs::write(out.join(format!("{name}.png")), app.panel.sub(Rect::new(x, y, s, s)).png()).unwrap();
+        };
+        for (maker, ship) in [("ORIGIN", "ORIGIN 325A"), ("RSI", "RSI ZEUS CL")] {
+            for (scene, panels) in [("scm", ["fly", "ship", "fight", "mixed"]), ("jump", ["fly", "", "", ""])] {
+                for id in panels.iter().filter(|p| !p.is_empty()) {
+                    let mut tel = MadeUpShip::new();
+                    tel.named(ship, maker, scene);
+                    app.c.tel = Box::new(tel);
+                    app.goto(PageId::Ship, false);
+                    let panel = crate::panel::ready_made(id).unwrap();
+                    app.use_panel(&panel);
+                    app.pages.ship.fg_ok = true;
+                    shoot(&mut app, &format!("{}-{scene}-{id}", maker.to_lowercase()));
+                }
+            }
+            for (page, name) in [(PageId::Sys, "sys"), (PageId::Hsi, "hsi"), (PageId::Menu, "menu")] {
+                app.goto(page, false);
+                shoot(&mut app, &format!("{}-page-{name}", maker.to_lowercase()));
+            }
+        }
+    }
+
     /// cargo test --release frame_time -- --ignored --nocapture
     #[test]
     #[ignore]
@@ -3182,29 +3639,76 @@ mod bench {
         let mut app =
             App::new(args, config::with_defaults(&json!({})), Some(Box::new(crate::keys::Recorder::default())), None);
         app.start();
+        app.c.tel = Box::new(crate::preview::MadeUpShip::new());
         app.goto(PageId::Ship, false);
         let s = app.c.viewport().2;
+        // the middle of the runs: a mean would count what else the PC was doing
         let time = |name: &str, f: &mut dyn FnMut()| {
-            let t = std::time::Instant::now();
-            for _ in 0..50 {
-                f();
-            }
-            println!("{name}: {:.2} ms", t.elapsed().as_secs_f64() * 1000.0 / 50.0);
+            let mut took: Vec<f64> = (0..200)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    f();
+                    t.elapsed().as_secs_f64() * 1000.0
+                })
+                .collect();
+            took.sort_by(f64::total_cmp);
+            println!("{name:<34} {:>7.3} ms", took[took.len() / 2]);
         };
+        for (id, _, _, _) in crate::panel::READY_MADE {
+            app.use_panel(&crate::panel::ready_made(id).unwrap());
+            time(&format!("{id}: the page, nothing new"), &mut || {
+                app.render();
+            });
+            time(&format!("{id}: the page, and its glow"), &mut || {
+                app.glow = Glow::default();
+                app.render();
+            });
+            // as in flight: the speed is new, and the heading has moved a little
+            let mut n = 0;
+            time(&format!("{id}: the page, as in flight"), &mut || {
+                n += 1;
+                app.c.tel.as_any().downcast_mut::<crate::preview::MadeUpShip>().unwrap().set_speed(n as f64);
+                app.c.tel.update(1.0 / 20.0);
+                app.render();
+            });
+            // and with the pauses the app has between frames, when the processor slows down and forgets
+            let mut took: Vec<f64> = (0..40)
+                .map(|_| {
+                    std::thread::sleep(std::time::Duration::from_millis(45));
+                    n += 1;
+                    app.c.tel.as_any().downcast_mut::<crate::preview::MadeUpShip>().unwrap().set_speed(n as f64);
+                    app.c.tel.update(1.0 / 20.0);
+                    let start = std::time::Instant::now();
+                    app.render();
+                    start.elapsed().as_secs_f64() * 1000.0
+                })
+                .collect();
+            took.sort_by(f64::total_cmp);
+            println!("{:<36} {:.3} ms", format!("{id}: as in flight, with pauses"), took[took.len() / 2]);
+        }
+        // where the drawing of FLY, SHIP and FIGHT goes
+        for id in ["fly", "ship", "fight", "mixed"] {
+            app.use_panel(&crate::panel::ready_made(id).unwrap());
+            for _ in 0..40 {
+                app.update(0.1);
+            }
+            let mut sym = Surface::new(s, s);
+            time(&format!("{id}: drawing only"), &mut || app.pages.at(PageId::Ship).draw(&app.c, &mut sym));
+        }
         time("update", &mut || app.update(1.0 / 30.0));
-        time("render", &mut || app.render());
+        time("signals", &mut || drop(crate::signals::star_citizen(&app.c, true)));
         let mut sym = Surface::new(s, s);
+        app.pages.at(PageId::Ship).draw(&app.c, &mut sym);
+        time("widgets and labels", &mut || app.pages.at(PageId::Ship).draw(&app.c, &mut sym));
         time("glow", &mut || apply_glow(&mut sym, 1.0));
-        time("smoothscale /3", &mut || {
-            let _ = sym.smoothscale(s / 3, s / 3);
-        });
-        time("smoothscale up", &mut || {
-            let small = Surface::new(s / 3, s / 3);
-            let _ = small.smoothscale(s, s);
-        });
-        let p = &app.c.paint;
+        time("  shrink to a third", &mut || drop(sym.smoothscale(s / 3, s / 3)));
+        let small = Surface::new(s / 3, s / 3);
+        time("  enlarge again", &mut || drop(small.smoothscale(s, s)));
+        let other = sym.clone();
+        time("  add", &mut || sym.blit(&other, 0, 0, Blend::Add));
+        time("dim", &mut || dim_to(&mut sym, 0.9));
         time("text", &mut || {
-            p.text(&mut sym, "FLT RDY", (100.0, 100.0), 22.0, "fg", "center", 0);
+            app.c.paint.text(&mut sym, "FLT RDY", (100.0, 100.0), 22.0, "fg", "center", 0);
         });
     }
 }

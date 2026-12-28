@@ -29,8 +29,8 @@ const MOVE_S: f64 = 3.0;
 /// let go of a button if the browser never says it was released
 const MAX_DOWN_S: f64 = 10.0;
 const SYSTEMS: [&str; 9] = ["PWR", "THR", "WPN", "SHLD", "COOL", "RADR", "LIFE", "GRAV", "EMIT"];
-const SWITCHES: [&str; 7] =
-    ["lights", "light_amp", "doors_locked", "doors_open", "staggered_fire", "gimbals_locked", "landed"];
+const SWITCHES: [&str; 8] =
+    ["lights", "light_amp", "doors_locked", "doors_open", "staggered_fire", "gimbals_locked", "landed", "nav_mode"];
 /// how long the startup and power-down animations last
 const POWER_DOWN_S: f64 = 1.6;
 const SIGNAL_LOST_S: f64 = 5.0;
@@ -87,6 +87,34 @@ impl MadeUpShip {
         s
     }
 
+    #[cfg(test)]
+    pub fn set_speed(&mut self, v: f64) {
+        self.d.speed = Some(v);
+    }
+
+    /// The ship's data, to change for a test.
+    #[cfg(test)]
+    pub fn data_mut(&mut self) -> &mut ShipData {
+        &mut self.d
+    }
+
+    /// Another ship, for the pictures of the `screens` test: fighting, or on its way somewhere.
+    #[cfg(test)]
+    pub fn named(&mut self, ship: &str, maker: &str, scene: &str) {
+        self.d.ship = Some(ship.into());
+        self.d.maker = Some(maker.into());
+        if scene == "jump" {
+            self.travel();
+            self.d.speed = Some(1204.0);
+        } else {
+            self.d.shield_faces = vec![1.0, 0.95, 0.22, 0.75];
+            self.d.annun.insert("SHLD".into(), "MINOR".into());
+            self.d.power.insert("LIFE".into(), false);
+            self.d.armistice = Some(false);
+            self.d.jurisdiction = Some("UEE".into());
+        }
+    }
+
     pub fn reset(&mut self) {
         let d = &mut self.d;
         d.ship = Some("RSI ZEUS CL".into());
@@ -138,7 +166,39 @@ impl MadeUpShip {
         d.noise = Some(6);
         d.health = Some(1.0);
         d.oxygen = Some(0.92);
+        d.hull = Some(0.94);
+        d.shield = Some(0.9);
+        d.shield_faces = vec![1.0, 0.95, 0.9, 0.75];
+        d.master_mode = Some(("SCM", true));
+        d.operator_mode = None;
+        d.jump = Some(crate::telemetry::Jump { state: "IDLE".into(), ..Default::default() });
+        d.wp_name = None;
+        d.wp_range = None;
+        d.place = ["STANTON", "MICROTECH", "NEW BABBAGE"].map(String::from).to_vec();
+        d.contract = Some(crate::sctelemetry::Contract {
+            title: "Medical supplies for Port Tressler".into(),
+            giver: "Covalex".into(),
+            objective: "Deliver the packages to the station's freight elevator".into(),
+            done: 2,
+            total: 4,
+            ends_at: Some(util::now() + 2530.0),
+        });
+        d.crime = Some(0);
+        d.food = Some(0.71);
+        d.water = Some(0.46);
+        d.heart_rate = Some(74.0);
+        d.body_temp = Some(36.8);
+        d.radiation = Some(0.0);
         self.moving.clear();
+    }
+
+    /// Going to a planet, a third of the way there.
+    fn travel(&mut self) {
+        self.d.jump =
+            Some(crate::telemetry::Jump { state: "TRAVELING".into(), spool: 1.0, calibration: 1.0, eta: Some(204.0) });
+        self.d.wp_name = Some("CRUSADER".into());
+        self.d.wp_range = Some(31.4e6);
+        self.d.master_mode = Some(("NAV", true));
     }
 
     pub fn move_part(&mut self, part: &str, down: bool) {
@@ -556,6 +616,7 @@ impl Preview {
         c.eject_watch = None;
         effects::reset(c); // ...and nor does any other effect
         c.situation.reset();
+        c.story.reset();
         c.osb_flash = (0, -1.0);
         c.inner_flash = (0, -1.0);
         app.pages.ship.fg_ok = true;
@@ -611,6 +672,7 @@ impl Preview {
             Do::Landed => {
                 let s = &mut self.ship().d;
                 s.landed = Some(true);
+                (s.radar_alt, s.speed, s.vsi) = (Some(0.0), Some(0.0), Some(0.0));
                 s.breathable = Some(true);
                 s.ext_temp = Some(21.0);
                 s.gear = Some("DEPLOYED".into());
@@ -651,16 +713,22 @@ impl Preview {
                 s.set_power(&["SHLD", "EMIT", "RADR"], false);
                 s.d.ifcs.insert("CPLD".into(), false);
                 s.d.ifcs.insert("LIMIT".into(), true);
+                s.d.hull = Some(0.38);
+                s.d.shield = Some(0.0);
+                s.d.shield_faces = vec![0.0; 4];
             }
             Do::PoweredDown => self.ship().set_power(&SYSTEMS, false),
             Do::Nav => {
                 let s = self.ship();
-                s.d.nav = true;
+                s.d.set_switch("nav_mode", Some(true));
+                s.d.shield = Some(0.0);
+                s.d.shield_faces = vec![0.0; 4];
                 s.set_power(&["SHLD", "EMIT"], false);
             }
             Do::Quantum => {
                 let s = self.ship();
                 s.d.quantum = true;
+                s.travel();
                 s.d.gear = Some("RETRACTING".into());
                 let mut a = normal_lights();
                 a.insert("THR".into(), "MAJOR_ON".into());
@@ -683,6 +751,11 @@ impl Preview {
                 s.g = None;
                 s.boost = None;
                 s.h2 = None;
+                s.hull = None;
+                s.shield = None;
+                s.shield_faces.clear();
+                s.master_mode = None;
+                s.jump = None;
                 s.health = Some(0.64);
                 s.oxygen = Some(0.28);
             }
@@ -1096,6 +1169,9 @@ impl Preview {
         let s = c.viewport().2;
         let sf = s as f64;
         p.scale.set(sf / 768.0);
+        if let Some(view) = page.view {
+            return self.tiles(view);
+        }
         let lay = c.osb_layout();
         let inset = util::f(&c.cfg, &["osb", "inset"], 0.0) * sf / 768.0;
         let size = util::f(&c.cfg, &["osb", "font_size"], 22.0);
@@ -1184,6 +1260,23 @@ impl Preview {
         (Json::Object(boxes), notes)
     }
 
+    /// labels(), for a view: its buttons are tiles, all the same size, so only their words can be too long.
+    fn tiles(&self, view: crate::views::View) -> (Json, Vec<Json>) {
+        let c = &self.app.c;
+        let mut boxes = serde_json::Map::new();
+        let mut notes = Vec::new();
+        for (b, r, room) in crate::views::tiles(&self.app.pages.ship, c, view) {
+            let k = crate::views::SQUARE;
+            boxes.insert(b.id.clone(), json!([r.0 / k, r.1 / k, r.2 / k, r.3 / k]));
+            if room.is_some_and(|room| c.paint.words_width(&b.caption.replace('\n', " "), 16.5, true) > room) {
+                let name = self.panel["buttons"].get(&b.id).map(|x| panel::title(&b.id, x)).unwrap_or(b.caption);
+                notes.push(json!({"where": format!("button {}", b.id),
+                                  "text": format!("{name}'s words are too long for its button. Try fewer letters.")}));
+            }
+        }
+        (Json::Object(boxes), notes)
+    }
+
     /// Each widget's box, as fractions of the visible square.
     pub fn widget_places(&self) -> Json {
         let list = layout::arrange_all(&self.panel["widgets"]).unwrap_or_default();
@@ -1207,6 +1300,10 @@ impl Preview {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         ship.d.power.insert("RADR".into(), false);
+        ship.d.hull = Some(0.82);
+        ship.d.shield = Some(0.58);
+        ship.d.shield_faces = vec![0.9, 0.7, 0.25, 0.5];
+        ship.travel();
         let keep_tel = std::mem::replace(&mut self.app.c.tel, Box::new(ship));
         let keep_watch = std::mem::replace(&mut self.app.c.stopwatch, Stopwatch::new(83.0));
         let keep_scale = self.app.c.paint.scale.get();
@@ -1260,6 +1357,7 @@ impl Preview {
         c.fx.quiet = true; // whatever's playing doesn't get into the pictures
         let keep_buttons = c.cfg["sc_keys"]["buttons"].clone();
         let keep_groups = c.cfg["ship_page"]["groups"].clone();
+        let keep_view = c.cfg["ship_page"]["view"].take(); // the styles are for panels of widgets
         let keep_style = c.style.clone();
         let keep_page = c.page;
         let keep_popup = c.popup.take();
@@ -1324,6 +1422,7 @@ impl Preview {
         c.misl_alert = keep_misl;
         c.cfg["sc_keys"]["buttons"] = keep_buttons;
         c.cfg["ship_page"]["groups"] = keep_groups;
+        c.cfg["ship_page"]["view"] = keep_view;
         c.ship_widgets = keep_widgets;
         c.ship_paused = keep_paused;
         c.fx.quiet = false;

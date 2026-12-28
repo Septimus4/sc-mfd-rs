@@ -217,6 +217,11 @@ impl Book {
         self.current[position].clone()
     }
 
+    /// Is the panel on this position the only one there?
+    pub fn alone(&self, position: &str) -> bool {
+        self.visiting.is_none() && self.switch[position].len() <= 1
+    }
+
     /// SYM: the next or previous panel on this position. After opening one from elsewhere, it goes back first.
     pub fn step(&mut self, position: &str, by: i32) -> String {
         if self.visiting.is_none() {

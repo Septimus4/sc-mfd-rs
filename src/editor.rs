@@ -1150,6 +1150,7 @@ impl Session {
             "original_colors": self.first["colors"], "settings": self.settings,
             "started_with_example": !self.book.store.original_path.exists(), "all_ships": self.all_ships,
             "ready_made": panel::READY_MADE.iter().map(|(id, name, about, _)| json!([id, name, about])).collect::<Vec<_>>(),
+            "views": crate::views::VIEWS.iter().map(|(id, _, about)| json!([id, about])).collect::<Vec<_>>(),
             "widgets": {"kinds": kinds, "areas": areas, "new": new, "parts": parts, "server": pairs(&layout::SERVER_SHOWS),
                         "hangar_times": pairs(&layout::HANGAR_TIMES), "note_colors": pairs(&layout::NOTE_COLORS),
                         "assists": pairs(&layout::ASSISTS), "usual": self.usual, "default": layout::default(),

@@ -62,10 +62,15 @@ pub fn sc_running() -> Option<bool> {
     sc_ids().map(|v| !v.is_empty())
 }
 
-/// When Star Citizen started (epoch seconds), or None.
-pub fn sc_started_at() -> Option<f64> {
+/// Is Star Citizen running, and since when (epoch seconds)? One look at Windows' list for both.
+pub fn sc_now() -> (Option<bool>, Option<f64>) {
+    let ids = sc_ids();
+    (ids.as_ref().map(|v| !v.is_empty()), started_at(ids.unwrap_or_default()))
+}
+
+fn started_at(ids: Vec<u32>) -> Option<f64> {
     let mut found: Vec<f64> = Vec::new();
-    for pid in sc_ids().unwrap_or_default() {
+    for pid in ids {
         unsafe {
             let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if h.is_null() {
@@ -82,7 +87,16 @@ pub fn sc_started_at() -> Option<f64> {
     found.into_iter().reduce(f64::min)
 }
 
-/// Full path of a running StarCitizen.exe, or None.
+/// Full path of a running StarCitizen.exe, or None. Since 5.0 Windows may not give the game's own path (its anti-cheat
+/// hides it), so the game's launcher, which sits one folder up, says where it is.
 pub fn running_sc_exe() -> Option<String> {
-    sc_ids().unwrap_or_default().into_iter().find_map(exe_of_pid)
+    let game = sc_ids().unwrap_or_default();
+    if game.is_empty() {
+        return None;
+    }
+    game.into_iter().find_map(exe_of_pid).or_else(|| {
+        let launcher = ids_named("starcitizen_launcher.exe")?.into_iter().find_map(exe_of_pid)?;
+        let exe = std::path::Path::new(&launcher).parent()?.join("Bin64").join("StarCitizen.exe");
+        exe.exists().then(|| exe.to_string_lossy().into_owned())
+    })
 }

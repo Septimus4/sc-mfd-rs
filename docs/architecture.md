@@ -53,11 +53,12 @@ flowchart LR
 | `main` | command line, the single-instance check, the log, starting the MFD apps or the editor |
 | `cockpit` | the main loop that runs every MFD (below) |
 | `app`, `core`, `pages`, `widgets`, `wizard`, `effects` | one MFD: its pages, buttons, the ship page's widgets, the mapping wizard, the screen effects |
+| `story`, `views`, `ink` | FLY, SHIP and FIGHT: which moment of the flight it is and what just happened (`story`, once for each MFD), the pages for it (`views`), and their icons, arcs and tiles, kept once drawn (`ink`) |
 | `render`, `canvas`, `styles`, `crt`, `alerts` | the software renderer: fonts (fontdue), glow, button marks, the CRT animations, the HIT and missile alerts |
 | `hid`, `hw`, `keys` | reading game controllers over HID, finding the MFD, sending keys to the game (SendInput scan codes) |
 | `screen`, `lights`, `winmon`, `window` | the MFD's DisplayLink screen (finding it, DDC/CI power and backlight), its button lights, the fullscreen window |
 | `power`, `tray`, `startup`, `sounds` | turning the MFDs on and off with the game, the tray icon and menu, start with Windows, button sounds |
-| `telemetry`, `sctelemetry`, `proto` | Star Citizen's telemetry stream (gRPC over a local port; the schema read from the game's exe) |
+| `telemetry`, `sctelemetry`, `proto`, `passphrase` | Star Citizen's telemetry stream (gRPC over a local port; the schema read from the game's exe, or the built-in one) |
 | `gamelog`, `situation`, `ships`, `hangar` | Game.log, where you are, the ship list, the exec hangar timer |
 | `signals`, `expr`, `games` | the game's data as named signals, the binding language, game packs |
 | `desk`, `mcdu`, `mcdu_pages`, `ufc`, `ufc_pages` | the other panels, run by MFD 1: their drivers and what they show |
@@ -101,7 +102,7 @@ flowchart TD
     seen -- no --> levels
     seen -- yes --> busy{"busy? input in the last 2 s,<br/>telemetry live, an animation or alert"}
     busy -- "no, and drawn < 0.2 s ago" --> levels
-    busy -- yes --> draw["draw the page<br/>(glow reused if the page is unchanged)"]
+    busy -- yes --> draw["draw the page<br/>(only what changed gets its glow again)"]
     draw --> same{"same picture as<br/>the one on screen?"}
     same -- "yes (and shown < 1 s ago)" --> levels
     same -- no --> present["send it to the screen"]
@@ -111,9 +112,11 @@ flowchart TD
 ```
 
 Buttons are read at the full frame rate (30 a second by default) even when nothing is drawn, so a press is answered
-straight away. Drawing is most of the cost: a page with its glow takes about 4 ms. So an MFD whose screen is off
-draws nothing, an idle one draws 5 times a second, and the glow (a blur over the whole page) is only worked out again
-when the page under it changed. On a desk with three MFDs, that took the idle app from about 40% of one CPU core to
+straight away. Drawing is most of the cost: a whole page with its glow takes about 4 ms. So an MFD whose screen is off
+draws nothing, an idle one draws 5 times a second, and the glow (a blur over the whole page) keeps every step of its
+work (`glow`): when a number changes, only the part of each row that the change reaches is worked out, dimmed and
+copied again, which takes about 0.3 ms. Tests check that this gives exactly the picture that drawing it all would. Each
+telemetry frame is read once, however often the MFDs draw. On a desk with three MFDs, that took the idle app from about 40% of one CPU core to
 about 5% (2% with the screens off). With `-v`, each MFD logs what its frames cost every 10 seconds.
 
 ## From the game to the UFC glass
