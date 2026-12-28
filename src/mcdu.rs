@@ -310,7 +310,7 @@ fn glyph(ch: char, small: bool) -> Vec<u8> {
         }
         ' ' => {}
         _ => {
-            let font = crate::render::font();
+            let font = crate::render::mono_font();
             if font.lookup_glyph_index(ch) != 0 {
                 let (m, cover) = font.rasterize(ch, if small { SMALL_PX } else { LARGE_PX });
                 let x0 = ((GLYPH_W as f32 - m.advance_width) / 2.0).round() as i32 + m.xmin;

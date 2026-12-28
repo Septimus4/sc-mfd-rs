@@ -2,6 +2,7 @@
 //!
 //! A panel never contains code, and only known settings are kept. What a button *does* is part of the app, so editing
 //! a panel can't remove it.
+use crate::canvas::Rgb;
 use crate::util::{self, Json, Obj};
 use crate::{config, keys, layout, situation, styles};
 use serde_json::{json, Value};
@@ -28,36 +29,42 @@ pub const MENU_OSB: u32 = 18;
 pub const PRESETS_JSON: &str = include_str!("../assets/presets.json");
 pub const EXAMPLE_JSON: &str = include_str!("../assets/example_panel.json");
 
-/// Ready-made panels, one per focus an MFD can have: (id, name, what it's for, the file). SHIP is the example panel.
+/// Ready-made panels: (id, name, what it's for, the file). The first three are views, one per MFD; MIXED is the example
+/// panel, made of widgets.
 pub const READY_MADE: [(&str, &str, &str, &str); 4] = [
-    ("ship", "SHIP", "A bit of everything: power, landing, lights, cautions and the exec hangar", EXAMPLE_JSON),
     (
-        "flight",
-        "FLIGHT",
-        "Heading, landing, warnings and quantum; gear, VTOL, docking and lights",
-        include_str!("../assets/panels/flight.json"),
+        "fly",
+        "FLY",
+        "Its pages follow the flight: landing height, speed and heading, the jump; your place and contract on foot",
+        include_str!("../assets/panels/fly.json"),
     ),
     (
-        "systems",
-        "SYSTEMS",
-        "Power and shields: every power group, cautions, fuel and boost",
-        include_str!("../assets/panels/systems.json"),
+        "ship",
+        "SHIP",
+        "Shields, hull, fuel and every system, with the power buttons; the start-up list; your body on foot",
+        include_str!("../assets/panels/ship.json"),
     ),
     (
-        "combat",
-        "COMBAT",
-        "Weapons, gimbals, countermeasures and shields; warnings",
-        include_str!("../assets/panels/combat.json"),
+        "fight",
+        "FIGHT",
+        "Guns, shields, decoys and turrets; the exec hangar timer while there's no fight",
+        include_str!("../assets/panels/fight.json"),
+    ),
+    (
+        "mixed",
+        "MIXED",
+        "Widgets, a bit of everything: power, landing, lights, cautions and the exec hangar",
+        EXAMPLE_JSON,
     ),
 ];
 
 /// What an MFD is for, which picks the panels it starts with: (focus, the ready-made panels on switch positions 1, 2
-/// and 3; "" is a blank one). With one MFD, its switch has the three main ones; with several, each has its own first.
+/// and 3). Every MFD has all three, its own first.
 pub const FOCUSES: [(&str, [&str; 3]); 4] = [
-    ("general", ["ship", "flight", "combat"]),
-    ("flight", ["flight", "ship", ""]),
-    ("systems", ["systems", "ship", ""]),
-    ("combat", ["combat", "ship", ""]),
+    ("general", ["fly", "ship", "fight"]),
+    ("flight", ["fly", "ship", "fight"]),
+    ("systems", ["ship", "fly", "fight"]),
+    ("combat", ["fight", "fly", "ship"]),
 ];
 
 /// A ready-made panel by its id, or None.
@@ -91,7 +98,7 @@ pub fn preset(id: &str) -> Option<&'static Json> {
 }
 
 /// Status lights: what the app can tell from telemetry, and how the button behaves.
-pub const STATES: [(&str, &str, &[&str]); 15] = [
+pub const STATES: [(&str, &str, &[&str]); 16] = [
     (
         "gear",
         "Landing gear",
@@ -118,16 +125,18 @@ pub const STATES: [(&str, &str, &[&str]); 15] = [
     ("staggered_fire", "Staggered fire", &["Lit when staggered fire is on"]),
     ("gimbals_locked", "Gimbals locked", &["Lit when the gimbals are locked (fixed weapons)"]),
     ("landed", "Landed", &["Lit when you've landed"]),
+    ("nav_mode", "NAV mode", &["Lit in NAV, dark in SCM", "Blinks amber while the ship changes over"]),
 ];
 
 pub fn is_state(s: &str) -> bool {
     STATES.iter().any(|(n, _, _)| *n == s)
 }
 
-pub const COLORS: [(&str, &str, &str); 7] = [
-    ("fg", "Main", "Labels and lit buttons"),
-    ("info", "Softer", "Ship name, location and status"),
+pub const COLORS: [(&str, &str, &str); 8] = [
+    ("fg", "Main", "Values, and the buttons' labels"),
+    ("info", "Softer", "The names of values, and status"),
     ("dim", "Dim", "Anything that's off, and the group lines"),
+    ("accent", "Accent", "Gauges, lit buttons and what's on"),
     ("warn", "Caution", "Cautions, and gear or VTOL moving"),
     ("missile", "Missile", "The missile border and MISL CLR"),
     ("alert", "Alert", "HIT, faults and EJECT"),
@@ -139,16 +148,65 @@ pub fn color_title(name: &str) -> &'static str {
 }
 
 pub fn themes() -> Json {
-    let d = &config::defaults()["colors"];
-    let mut green = Obj::new();
-    for (k, _, _) in COLORS {
-        green.insert(k.into(), d[k].clone());
-    }
-    let mut teal = green.clone();
-    teal.insert("fg".into(), json!([95, 225, 240]));
-    teal.insert("info".into(), json!([85, 205, 225]));
-    teal.insert("dim".into(), json!([45, 125, 145]));
-    json!({"Hornet green": green, "Teal": teal})
+    let white = config::defaults()["colors"].clone();
+    let Json::Object(green) = json!({
+        "fg": [80, 255, 100], "info": [70, 205, 95], "dim": [40, 150, 60], "accent": [80, 255, 100],
+        "warn": [255, 200, 40], "missile": [255, 130, 20], "alert": [255, 70, 50], "prompt": [226, 237, 226]
+    }) else {
+        return white;
+    };
+    // the cautions and alerts keep their colors, so they mean the same in every set
+    let set = |fg: [u8; 3], info: [u8; 3], dim: [u8; 3]| {
+        let mut colors = green.clone();
+        colors.insert("fg".into(), json!(fg));
+        colors.insert("info".into(), json!(info));
+        colors.insert("dim".into(), json!(dim));
+        colors.insert("accent".into(), json!(fg));
+        colors
+    };
+    json!({
+        "Clear white": white,
+        "Hornet green": green,
+        "Teal": set([95, 225, 240], [85, 205, 225], [45, 125, 145]),
+        "Zeus blue": set([140, 190, 255], [115, 165, 235], [65, 100, 160]),
+        "Cutlass sand": set([236, 204, 164], [200, 168, 130], [128, 104, 78]),
+        "Prowler violet": set([205, 165, 255], [170, 135, 225], [105, 80, 150]),
+    })
+}
+
+/// Makers, as the game may write them (its short code, or a word of the name), and each one's main color.
+/// Nothing close to amber, orange or red: those mean a caution or an alert.
+const MAKERS: [(&str, &[&str], Rgb); 17] = [
+    ("Aegis", &["AEGS", "AEGIS"], (120, 205, 235)),
+    ("Anvil", &["ANVL", "ANVIL"], (120, 240, 130)),
+    ("Aopoa", &["XIAN", "XNAA", "AOPOA"], (110, 240, 205)),
+    ("Argo", &["ARGO"], (200, 232, 120)),
+    ("Banu", &["BANU"], (240, 170, 225)),
+    ("Consolidated Outland", &["CNOU", "CONSOLIDATED"], (165, 200, 255)),
+    ("Crusader", &["CRUS", "CRUSADER"], (140, 220, 255)),
+    ("Drake", &["DRAK", "DRAKE"], (236, 204, 164)),
+    ("Esperia", &["ESPR", "ESPERIA", "VNCL", "VANDUUL"], (205, 165, 255)),
+    ("Gatac", &["GAMA", "GATAC"], (150, 240, 180)),
+    ("Greycat", &["GRIN", "GREYCAT"], (215, 225, 150)),
+    ("Kruger", &["KRIG", "KRUGER"], (205, 215, 230)),
+    ("MISC", &["MISC", "MUSASHI"], (95, 225, 240)),
+    ("Mirai", &["MRAI", "MIRAI"], (175, 185, 255)),
+    ("Origin", &["ORIG", "ORIGIN"], (150, 236, 222)),
+    ("RSI", &["RSI", "ROBERTS"], (92, 170, 255)),
+    ("Tumbril", &["TMBL", "TUMBRIL"], (205, 215, 165)),
+];
+
+/// Whose ship it is, from the maker's name as the game gives it.
+pub fn maker(name: &str) -> Option<&'static str> {
+    let name = name.to_uppercase();
+    let mut words = name.split(|c: char| !c.is_alphanumeric());
+    words.find_map(|w| MAKERS.iter().find(|(_, names, _)| names.contains(&w)).map(|(n, _, _)| *n))
+}
+
+/// The accent a maker's ships use in place of the panel's own. The words and numbers stay as the panel has them.
+pub fn maker_colors(maker: &str) -> Vec<(&'static str, Rgb)> {
+    let Some((_, _, main)) = MAKERS.iter().find(|(n, _, _)| *n == maker) else { return vec![] };
+    vec![("accent", *main)]
 }
 
 pub const STARTER: [(&str, &str); 25] = [
@@ -511,6 +569,8 @@ pub fn clean(data: &Json) -> R<Json> {
     for (k, _, _) in COLORS {
         let v = match cmap.get(k) {
             Some(c) => rgb(c, &format!("color {k}"))?,
+            // panels from before there was an accent keep the look they have
+            None if k == "accent" && cmap.contains_key("fg") => rgb(&cmap["fg"], "color fg")?,
             None => config::defaults()["colors"][k].clone(),
         };
         cout.insert(k.into(), v);
@@ -529,6 +589,13 @@ pub fn clean(data: &Json) -> R<Json> {
         Some(w) => layout::clean(w).map_err(|e| PanelError::new(e, "widgets"))?,
     };
     out.insert("widgets".into(), widgets);
+    match d.get("view").filter(|v| !v.is_null()) {
+        None => {}
+        Some(v) if v.as_str().and_then(crate::views::view).is_some() => {
+            out.insert("view".into(), v.clone());
+        }
+        Some(_) => return err("That isn't one of the views", "widgets"),
+    }
     Ok(Value::Object(out))
 }
 
@@ -558,12 +625,14 @@ pub fn clean_sets(data: &Json) -> R<Json> {
             return err(format!("There's already a color set called {name}"), "sets");
         }
         taken.insert(name.to_lowercase());
-        let colors =
-            io.get("colors").and_then(|c| c.as_object()).filter(|c| COLORS.iter().all(|(k, _, _)| c.contains_key(*k)));
+        let colors = io
+            .get("colors")
+            .and_then(|c| c.as_object())
+            .filter(|c| COLORS.iter().all(|(k, _, _)| *k == "accent" || c.contains_key(*k)));
         let Some(colors) = colors else { return err("A color set needs every color", "sets") };
         let mut c = Obj::new();
         for (k, _, _) in COLORS {
-            c.insert(k.into(), rgb(&colors[k], "sets")?);
+            c.insert(k.into(), rgb(colors.get(k).unwrap_or(&colors["fg"]), "sets")?);
         }
         out.push(json!({"name": name, "colors": c}));
     }
@@ -673,7 +742,8 @@ pub fn blank(name: &str, like: &Json) -> Json {
 }
 
 pub fn is_blank(panel: &Json) -> bool {
-    panel["buttons"].as_object().map(|b| b.is_empty()).unwrap_or(true)
+    panel.get("view").is_none()
+        && panel["buttons"].as_object().map(|b| b.is_empty()).unwrap_or(true)
         && !panel["widgets"].as_object().map(|w| w.values().any(util::truthy)).unwrap_or(false)
 }
 
@@ -733,6 +803,7 @@ pub fn from_settings(cfg: &Json) -> R<Json> {
     clean(
         &json!({"format": FORMAT, "name": "SHIP", "buttons": buttons, "groups": page.get("groups").cloned().unwrap_or(json!([])),
                   "widgets": page.get("widgets").cloned().unwrap_or(Value::Null), "colors": colors,
+                  "view": page.get("view").cloned().unwrap_or(Value::Null),
                   "style": cfg.get("style").cloned().unwrap_or(json!({}))}),
     )
 }
@@ -746,6 +817,7 @@ pub fn apply(panel: &Json, cfg: &mut Json) {
     cfg["ship_page"]["groups"] = panel["groups"].clone();
     cfg["ship_page"]["widgets"] = panel["widgets"].clone();
     cfg["ship_page"]["name"] = panel["name"].clone();
+    cfg["ship_page"]["view"] = panel.get("view").cloned().unwrap_or(Value::Null);
     if let (Some(c), Some(pc)) = (cfg["colors"].as_object_mut(), panel["colors"].as_object()) {
         for (k, v) in pc {
             c.insert(k.clone(), v.clone());
@@ -966,10 +1038,10 @@ pub fn check(panel: &Json, library: Option<&BTreeMap<String, Json>>) -> Vec<Json
     let shown: Vec<Json> = layout::AREA_NAMES.iter().flat_map(|a| layout::area_items(&panel["widgets"], a)).collect();
     let types: Vec<&str> = shown.iter().map(|i| i["type"].as_str().unwrap_or("")).collect();
     let has_button = buttons.values().any(|b| b.get("action").and_then(|a| a.as_str()) == Some("stopwatch"));
-    if !types.contains(&"warnings") && !is_blank(panel) {
+    if !types.contains(&"warnings") && !is_blank(panel) && panel.get("view").is_none() {
         note(&mut notes, "widgets", "This panel doesn't show warnings. HIT and missile borders still appear.".into());
     }
-    if types.contains(&"stopwatch") && !has_button {
+    if types.contains(&"stopwatch") && !has_button && panel.get("view").is_none() {
         note(
             &mut notes,
             "widgets",
@@ -1704,7 +1776,7 @@ impl Store {
 
 // ---- a backup ------------------------------------------------------------------------
 pub const BACKUP: i64 = 1;
-pub const BACKUP_SETTINGS: [&str; 16] = [
+pub const BACKUP_SETTINGS: [&str; 17] = [
     "auto",
     "power_down",
     "off_after",
@@ -1715,6 +1787,7 @@ pub const BACKUP_SETTINGS: [&str; 16] = [
     "signal_lost",
     "effects",
     "auto_panels",
+    "ship_colors",
     "sound",
     "volume",
     "alert_hit",
@@ -1737,6 +1810,7 @@ pub fn backup_commands(settings: &Json) -> Vec<String> {
         ("animation", "animation"),
         ("signal_lost", "signal-lost"),
         ("auto_panels", "auto-panels"),
+        ("ship_colors", "ship-colors"),
     ] {
         if let Some(b) = s.get(key).and_then(|v| v.as_bool()) {
             out.push(format!("{command}:{}", if b { "on" } else { "off" }));
@@ -1833,9 +1907,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn makers_are_known_by_code_and_name() {
+        for (text, who) in [
+            ("ANVL", Some("Anvil")),
+            ("Roberts Space Industries", Some("RSI")),
+            ("Musashi Industrial & Starflight Concern", Some("MISC")),
+            ("DRAKE INTERPLANETARY", Some("Drake")),
+            ("", None),
+            ("ORIGINAL", None),
+        ] {
+            assert_eq!(maker(text), who, "{text}");
+        }
+        for (name, _, _) in MAKERS {
+            assert_eq!(maker_colors(name).len(), 1, "{name}");
+        }
+    }
+
+    #[test]
     fn example_and_starter_are_clean() {
         let e = example();
-        assert_eq!(e["name"], json!("SHIP"));
+        assert_eq!(e["name"], json!("MIXED"));
         let s = starter();
         assert_eq!(s["buttons"]["i16"]["label"], json!("STG"));
         assert_eq!(clean(&e).unwrap(), e);
@@ -1867,7 +1958,7 @@ mod tests {
         let st = Store::new(&dir);
         st.set_up().unwrap();
         let names: Vec<Json> = st.ids().iter().map(|pid| st.load(pid).0.unwrap()["name"].clone()).collect();
-        assert_eq!(names, vec![json!("COMBAT"), json!("SHIP"), json!("PANEL 3")]);
+        assert_eq!(names, vec![json!("FIGHT"), json!("FLY"), json!("SHIP")]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

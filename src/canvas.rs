@@ -174,9 +174,25 @@ pub fn unpack(p: u32) -> Rgb {
     ((p >> 16) as u8, (p >> 8) as u8, p as u8)
 }
 
+const RED_BLUE: u32 = 0x00FF_00FF;
+const GREEN: u32 = 0x0000_FF00;
+
+/// Two pixels added, each color stopping at 255. Red and blue go through together (and green by itself), which is
+/// also what lets the compiler do several pixels at once.
 #[inline]
-fn add8(a: u32, b: u32) -> u32 {
-    (a + b).min(255)
+pub fn add_px(d: u32, s: u32) -> u32 {
+    let rb = (d & RED_BLUE) + (s & RED_BLUE);
+    let g = (d & GREEN) + (s & GREEN);
+    let (over_rb, over_g) = (rb & 0x0100_0100, g & 0x0001_0000);
+    ((rb | (over_rb - (over_rb >> 8))) & RED_BLUE) | ((g | (over_g - (over_g >> 8))) & GREEN)
+}
+
+/// A pixel with every color multiplied by k / 255, as Blend::Mult does with a grey.
+#[inline]
+pub fn scale_px(p: u32, k: u32) -> u32 {
+    let rb = (p & RED_BLUE) * k + RED_BLUE;
+    let g = ((p & GREEN) >> 8) * k + 0xFF;
+    ((rb >> 8) & RED_BLUE) | (g & GREEN)
 }
 
 #[inline]
@@ -185,22 +201,11 @@ fn mul8(a: u32, b: u32) -> u32 {
 }
 
 #[inline]
-fn blend_px(d: u32, s: u32, mode: Blend) -> u32 {
-    match mode {
-        Blend::Copy => s,
-        Blend::Add => {
-            let r = add8((d >> 16) & 255, (s >> 16) & 255);
-            let g = add8((d >> 8) & 255, (s >> 8) & 255);
-            let b = add8(d & 255, s & 255);
-            (r << 16) | (g << 8) | b
-        }
-        Blend::Mult => {
-            let r = mul8((d >> 16) & 255, (s >> 16) & 255);
-            let g = mul8((d >> 8) & 255, (s >> 8) & 255);
-            let b = mul8(d & 255, s & 255);
-            (r << 16) | (g << 8) | b
-        }
-    }
+fn mul_px(d: u32, s: u32) -> u32 {
+    let r = mul8((d >> 16) & 255, (s >> 16) & 255);
+    let g = mul8((d >> 8) & 255, (s >> 8) & 255);
+    let b = mul8(d & 255, s & 255);
+    (r << 16) | (g << 8) | b
 }
 
 impl Surface {
@@ -238,9 +243,12 @@ impl Surface {
         let s = pack(c);
         for y in r.y..r.bottom() {
             let row = (y * self.w) as usize;
-            for x in r.x..r.right() {
-                let i = row + x as usize;
-                self.px[i] = blend_px(self.px[i], s, mode);
+            let row = &mut self.px[row + r.x as usize..row + r.right() as usize];
+            match mode {
+                Blend::Copy => row.fill(s),
+                Blend::Add => row.iter_mut().for_each(|p| *p = add_px(*p, s)),
+                Blend::Mult if c.0 == c.1 && c.1 == c.2 => scale_row(row, c.0 as u32),
+                Blend::Mult => row.iter_mut().for_each(|p| *p = mul_px(*p, s)),
             }
         }
     }
@@ -258,12 +266,11 @@ impl Surface {
             let di = ((dst.y + row) * self.w + dst.x) as usize;
             let si = ((oy + row) * src.w + ox) as usize;
             let n = dst.w as usize;
-            if mode == Blend::Copy {
-                self.px[di..di + n].copy_from_slice(&src.px[si..si + n]);
-            } else {
-                for k in 0..n {
-                    self.px[di + k] = blend_px(self.px[di + k], src.px[si + k], mode);
-                }
+            let (to, from) = (&mut self.px[di..di + n], &src.px[si..si + n]);
+            match mode {
+                Blend::Copy => to.copy_from_slice(from),
+                Blend::Add => add_rows(to, from),
+                Blend::Mult => to.iter_mut().zip(from).for_each(|(d, s)| *d = mul_px(*d, *s)),
             }
         }
     }
@@ -488,19 +495,8 @@ impl Surface {
         }
         let mut out = Surface::new(w, self.h);
         let taps = area_taps(self.w, w);
-        for y in 0..self.h as usize {
-            let row = &self.px[y * self.w as usize..(y + 1) * self.w as usize];
-            let dst = &mut out.px[y * w as usize..(y + 1) * w as usize];
-            for (x, (start, weights)) in taps.iter().enumerate() {
-                let (mut r, mut g, mut b) = (0u32, 0u32, 0u32);
-                for (k, wgt) in weights.iter().enumerate() {
-                    let p = row[start + k];
-                    r += (p >> 16 & 0xFF) * wgt;
-                    g += (p >> 8 & 0xFF) * wgt;
-                    b += (p & 0xFF) * wgt;
-                }
-                dst[x] = (r >> 16) << 16 | (g >> 16) << 8 | (b >> 16);
-            }
+        for (row, to) in self.px.chunks_exact(self.w as usize).zip(out.px.chunks_exact_mut(w as usize)) {
+            shrink_row(row, &taps, to);
         }
         out
     }
@@ -509,24 +505,9 @@ impl Surface {
         if h == self.h {
             return self.clone();
         }
-        let w = self.w as usize;
         let mut out = Surface::new(self.w, h);
-        let taps = area_taps(self.h, h);
-        let mut acc = vec![0u32; w * 3];
-        for (y, (start, weights)) in taps.iter().enumerate() {
-            acc.iter_mut().for_each(|v| *v = 0);
-            for (k, wgt) in weights.iter().enumerate() {
-                let row = &self.px[(start + k) * w..(start + k + 1) * w];
-                for (x, p) in row.iter().enumerate() {
-                    acc[x * 3] += (p >> 16 & 0xFF) * wgt;
-                    acc[x * 3 + 1] += (p >> 8 & 0xFF) * wgt;
-                    acc[x * 3 + 2] += (p & 0xFF) * wgt;
-                }
-            }
-            let dst = &mut out.px[y * w..(y + 1) * w];
-            for (x, d) in dst.iter_mut().enumerate() {
-                *d = (acc[x * 3] >> 16) << 16 | (acc[x * 3 + 1] >> 16) << 8 | (acc[x * 3 + 2] >> 16);
-            }
+        for (tap, to) in area_taps(self.h, h).iter().zip(out.px.chunks_exact_mut(self.w as usize)) {
+            sum_rows(&self.px, self.w as usize, tap, 0, to);
         }
         out
     }
@@ -534,12 +515,8 @@ impl Surface {
     fn expand_x(&self, w: i32) -> Surface {
         let mut out = Surface::new(w, self.h);
         let taps = linear_taps(self.w, w);
-        for y in 0..self.h as usize {
-            let row = &self.px[y * self.w as usize..(y + 1) * self.w as usize];
-            let dst = &mut out.px[y * w as usize..(y + 1) * w as usize];
-            for (d, (x0, x1, t)) in dst.iter_mut().zip(taps.iter()) {
-                *d = lerp_px(row[*x0], row[*x1], *t);
-            }
+        for (row, to) in self.px.chunks_exact(self.w as usize).zip(out.px.chunks_exact_mut(w as usize)) {
+            stretch_row(row, &taps, to);
         }
         out
     }
@@ -548,12 +525,8 @@ impl Surface {
         let w = self.w as usize;
         let mut out = Surface::new(self.w, h);
         let taps = linear_taps(self.h, h);
-        for (y, (y0, y1, t)) in taps.iter().enumerate() {
-            let (a, b) = (&self.px[y0 * w..(y0 + 1) * w], &self.px[y1 * w..(y1 + 1) * w]);
-            let dst = &mut out.px[y * w..(y + 1) * w];
-            for x in 0..w {
-                dst[x] = lerp_px(a[x], b[x], *t);
-            }
+        for ((y0, y1, t), to) in taps.iter().zip(out.px.chunks_exact_mut(w)) {
+            lerp_rows(&self.px[y0 * w..(y0 + 1) * w], &self.px[y1 * w..(y1 + 1) * w], *t, to);
         }
         out
     }
@@ -603,7 +576,7 @@ impl Surface {
 
 /// Area averaging from n to m (m < n): for each output pixel, its first source pixel and the weights of the ones it
 /// covers, in 1/65536ths that add up to exactly 65536.
-fn area_taps(n: i32, m: i32) -> Vec<(usize, Vec<u32>)> {
+pub fn area_taps(n: i32, m: i32) -> AreaTaps {
     let ratio = n as f64 / m as f64;
     (0..m)
         .map(|x| {
@@ -628,7 +601,7 @@ fn area_taps(n: i32, m: i32) -> Vec<(usize, Vec<u32>)> {
 }
 
 /// Bilinear from n to m (m > n): for each output pixel, its two source pixels and how far it is between them (0-256).
-fn linear_taps(n: i32, m: i32) -> Vec<(usize, usize, u32)> {
+pub fn linear_taps(n: i32, m: i32) -> LinearTaps {
     let scale = n as f64 / m as f64;
     (0..m)
         .map(|x| {
@@ -643,6 +616,62 @@ fn linear_taps(n: i32, m: i32) -> Vec<(usize, usize, u32)> {
 #[inline]
 fn lerp_px(a: u32, b: u32, t: u32) -> u32 {
     let u = 256 - t;
-    let c = |s: u32| ((a >> s & 0xFF) * u + (b >> s & 0xFF) * t + 128) >> 8;
-    c(16) << 16 | c(8) << 8 | c(0)
+    let rb = (a & RED_BLUE) * u + (b & RED_BLUE) * t + 0x0080_0080;
+    let g = ((a & GREEN) >> 8) * u + ((b & GREEN) >> 8) * t + 0x80;
+    ((rb >> 8) & RED_BLUE) | (g & GREEN)
+}
+
+/// For each output pixel (or row): the first source one, and the weights of it and the ones after it.
+pub type AreaTaps = Vec<(usize, Vec<u32>)>;
+/// For each output pixel (or row): its two source ones, and how far it is between them (0-256).
+pub type LinearTaps = Vec<(usize, usize, u32)>;
+
+/// A row made narrower: each pixel the average of the ones it covers.
+pub fn shrink_row(from: &[u32], taps: &[(usize, Vec<u32>)], to: &mut [u32]) {
+    for (d, (start, weights)) in to.iter_mut().zip(taps) {
+        // the weights add up to 65536, so a color's sum fits in 24 bits
+        let (mut rb, mut g) = (0u64, 0u32);
+        for (p, k) in from[*start..start + weights.len()].iter().zip(weights) {
+            rb += (((*p as u64 & 0xFF_0000) << 16) | (*p as u64 & 0xFF)) * *k as u64;
+            g += (p >> 8 & 0xFF) * k;
+        }
+        *d = (rb >> 32) as u32 & 0xFF_0000 | (g >> 8) & GREEN | (rb >> 16) as u32 & 0xFF;
+    }
+}
+
+/// One row of a picture made less tall: the average of the rows it covers. `from` is the whole picture, `w` wide, and
+/// `to` the part of the row that starts at `x0`.
+pub fn sum_rows(from: &[u32], w: usize, (start, weights): &(usize, Vec<u32>), x0: usize, to: &mut [u32]) {
+    let rows: Vec<&[u32]> = (0..weights.len()).map(|k| &from[(start + k) * w + x0..][..to.len()]).collect();
+    for (x, d) in to.iter_mut().enumerate() {
+        let (mut rb, mut g) = (0u64, 0u32);
+        for (row, k) in rows.iter().zip(weights) {
+            let p = row[x];
+            rb += (((p as u64 & 0xFF_0000) << 16) | (p as u64 & 0xFF)) * *k as u64;
+            g += (p >> 8 & 0xFF) * k;
+        }
+        *d = (rb >> 32) as u32 & 0xFF_0000 | (g >> 8) & GREEN | (rb >> 16) as u32 & 0xFF;
+    }
+}
+
+/// A row made wider, smoothly.
+pub fn stretch_row(from: &[u32], taps: &[(usize, usize, u32)], to: &mut [u32]) {
+    for (d, (a, b, t)) in to.iter_mut().zip(taps) {
+        *d = lerp_px(from[*a], from[*b], *t);
+    }
+}
+
+/// A row between two others: t is how far (0-256).
+pub fn lerp_rows(a: &[u32], b: &[u32], t: u32, to: &mut [u32]) {
+    for ((d, a), b) in to.iter_mut().zip(a).zip(b) {
+        *d = lerp_px(*a, *b, t);
+    }
+}
+
+pub fn add_rows(to: &mut [u32], from: &[u32]) {
+    to.iter_mut().zip(from).for_each(|(d, s)| *d = add_px(*d, *s));
+}
+
+pub fn scale_row(row: &mut [u32], k: u32) {
+    row.iter_mut().for_each(|p| *p = scale_px(*p, k));
 }

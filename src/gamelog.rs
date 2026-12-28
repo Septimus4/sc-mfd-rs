@@ -366,6 +366,10 @@ impl GameLog {
             .ok();
     }
 
+    pub fn refuelled_at(&self) -> Option<f64> {
+        self.state.lock().unwrap().refuelled_at
+    }
+
     pub fn state(&self) -> GameLogState {
         self.state.lock().unwrap().clone()
     }
@@ -390,7 +394,7 @@ impl GameLog {
         if now >= inner.next_locate {
             inner.next_locate = now + LOCATE_S;
             let exe = procs::running_sc_exe();
-            *self.running.lock().unwrap() = exe.is_some();
+            *self.running.lock().unwrap() = exe.is_some() || procs::sc_running() == Some(true);
             let mut path = if !inner.configured.is_empty() {
                 Some(inner.configured.clone())
             } else {
@@ -533,9 +537,9 @@ fn note(s: &mut GameLogState, when: f64, text: &str) {
     }
 }
 
-/// Game.log in the usual install folders (newest if several), or None.
-pub fn find_installed_log() -> Option<String> {
-    let mut found: Vec<(std::time::SystemTime, String)> = Vec::new();
+/// The folders Star Citizen is usually installed in, one for each channel that's there (LIVE, PTU, ...).
+pub fn installs() -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
     for drive in "CDEFGHIJ".chars() {
         for sub in [
             r"Program Files\Roberts Space Industries\StarCitizen",
@@ -543,13 +547,23 @@ pub fn find_installed_log() -> Option<String> {
             "StarCitizen",
             r"Games\StarCitizen",
         ] {
-            let p = format!("{drive}:\\{sub}\\LIVE\\Game.log");
-            if let Ok(m) = std::fs::metadata(&p) {
-                found.push((m.modified().unwrap_or(std::time::UNIX_EPOCH), p));
+            if let Ok(channels) = std::fs::read_dir(format!("{drive}:\\{sub}")) {
+                found.extend(channels.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
             }
         }
     }
-    found.into_iter().max_by_key(|(t, _)| *t).map(|(_, p)| p)
+    found
+}
+
+/// Game.log in the usual install folders (newest if several), or None.
+pub fn find_installed_log() -> Option<String> {
+    installs()
+        .into_iter()
+        .filter(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("LIVE")))
+        .map(|p| p.join("Game.log"))
+        .filter_map(|p| Some((std::fs::metadata(&p).ok()?.modified().unwrap_or(std::time::UNIX_EPOCH), p)))
+        .max_by_key(|(t, _)| *t)
+        .map(|(_, p)| p.to_string_lossy().into_owned())
 }
 
 #[cfg(test)]

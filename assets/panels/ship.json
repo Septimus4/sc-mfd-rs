@@ -1,6 +1,7 @@
 {
   "format": 1,
-  "name": "COMBAT",
+  "name": "SHIP",
+  "view": "ship",
   "buttons": {
     "1": {
       "label": "+",
@@ -24,12 +25,27 @@
       "keys": "lalt+f5",
       "preset": "weapons_down"
     },
+    "i2": {
+      "label": "+",
+      "name": "THRUSTERS +",
+      "hold": "THRUSTERS MAX",
+      "keys": "f6",
+      "preset": "thrusters_up"
+    },
     "3": {
-      "label": "GMBL",
-      "name": "GIMBAL MODE",
-      "state": "gimbals_locked",
-      "keys": "",
-      "preset": "gimbals"
+      "label": "THR",
+      "name": "THRUSTERS",
+      "state": "engines",
+      "confirm": "off",
+      "keys": "i",
+      "preset": "thrusters"
+    },
+    "i3": {
+      "label": "-",
+      "name": "THRUSTERS -",
+      "hold": "THRUSTERS MIN",
+      "keys": "lalt+f6",
+      "preset": "thrusters_down"
     },
     "4": {
       "label": "+",
@@ -54,53 +70,43 @@
       "preset": "shields_down"
     },
     "6": {
-      "label": "DECOY",
-      "name": "LAUNCH DECOY",
-      "keys": "",
-      "preset": "decoy"
-    },
-    "7": {
-      "label": "NOISE",
-      "name": "LAUNCH NOISE",
-      "keys": "",
-      "preset": "noise"
-    },
-    "9": {
-      "label": "STG",
-      "name": "STAGGERED FIRE",
-      "state": "staggered_fire",
-      "keys": "ralt+rctrl+rshift+comma",
-      "preset": "stagger"
-    },
-    "10": {
-      "label": "TRT\n1-3",
-      "name": "REMOTE TURRET",
-      "choices": [
-        "period",
-        "rctrl+period",
-        "ralt+rctrl+period"
-      ],
-      "preset": "turrets"
-    },
-    "12": {
-      "label": "FLT RDY",
+      "label": "READY",
       "name": "FLIGHT READY",
       "state": "flight_ready",
       "keys": "ralt+rctrl+rshift+r",
       "preset": "flight_ready"
     },
-    "14": {
-      "label": "PWR ALL",
+    "7": {
+      "label": "ALL",
       "name": "FLIGHT POWER ALL",
       "state": "power_all",
       "keys": "u",
       "preset": "power_all"
     },
+    "11": {
+      "label": "DOORS",
+      "name": "DOORS",
+      "state": "doors_open",
+      "keys": "ralt+rshift+semicolon",
+      "preset": "doors"
+    },
+    "12": {
+      "label": "LOCK",
+      "name": "PORT LOCK",
+      "state": "doors_locked",
+      "keys": "ralt+k",
+      "preset": "port_lock"
+    },
+    "14": {
+      "label": "TIMER",
+      "name": "STOPWATCH",
+      "action": "stopwatch",
+      "preset": "stopwatch"
+    },
     "16": {
       "label": "REPAIR",
       "name": "REPAIR ALL",
       "in_game": true,
-      "keys": "",
       "preset": "repair"
     },
     "17": {
@@ -109,42 +115,41 @@
       "confirm": true,
       "keys": "ralt+y",
       "preset": "eject"
+    },
+    "20": {
+      "label": "ACCEPT",
+      "name": "ACCEPT",
+      "on_foot": true,
+      "keys": "lbracket",
+      "preset": "accept"
     }
   },
-  "groups": [
-    [
-      "1",
-      "2"
-    ],
-    [
-      "4",
-      "5"
-    ],
-    [
-      "6",
-      "7"
-    ]
-  ],
+  "groups": [],
   "colors": {
     "fg": [
-      80,
-      255,
-      100
+      242,
+      245,
+      248
     ],
     "info": [
-      70,
-      205,
-      95
+      174,
+      185,
+      197
     ],
     "dim": [
-      40,
-      150,
-      60
+      132,
+      144,
+      156
+    ],
+    "accent": [
+      108,
+      196,
+      245
     ],
     "warn": [
       255,
-      200,
-      40
+      196,
+      60
     ],
     "missile": [
       255,
@@ -153,13 +158,13 @@
     ],
     "alert": [
       255,
-      70,
-      50
+      95,
+      77
     ],
     "prompt": [
-      226,
-      237,
-      226
+      222,
+      160,
+      255
     ]
   },
   "style": {
@@ -169,29 +174,8 @@
     "groups": "edge_line"
   },
   "widgets": {
-    "top": [
-      {
-        "type": "weapons"
-      },
-      {
-        "type": "flight"
-      }
-    ],
-    "middle": [
-      {
-        "type": "countermeasures"
-      },
-      {
-        "type": "warnings"
-      }
-    ],
-    "bottom": [
-      {
-        "type": "power"
-      },
-      {
-        "type": "boost"
-      }
-    ]
+    "top": [],
+    "middle": [],
+    "bottom": []
   }
 }

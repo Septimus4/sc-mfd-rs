@@ -394,7 +394,12 @@ fn ship(c: &Core, s: &mut Screen) {
     pair(s, 5, false, "QUANTUM", &pct(t.qt), pct_color(t.qt));
     if let Some(h) = t.health {
         s.right(11, "HEALTH", Color::White, true);
-        s.right(12, &format!("{h:.0}%"), if h < 30.0 { Color::Red } else { Color::Green }, false);
+        s.right(12, &pct(Some(h)), pct_color(Some(h)), false);
+    }
+    if t.hull.is_some() || t.shield.is_some() {
+        pair(s, 1, false, "HULL", &pct(t.hull), pct_color(t.hull));
+        s.left(11, "SHIELDS", Color::White, true);
+        s.left(12, &pct(t.shield), pct_color(t.shield), false);
     }
 }
 
@@ -458,10 +463,19 @@ fn nav(c: &Core, s: &mut Screen) {
         &t.wp_bearing.map(|b| format!("{:03.0}°", b.rem_euclid(360.0))).unwrap_or("---".into()),
         Color::Green,
     );
-    pair(s, 2, false, "RANGE", &t.wp_range.map(|r| format!("{r:.1}KM")).unwrap_or("---".into()), Color::Green);
-    let ttg = match (t.wp_range, t.speed) {
-        (Some(r), Some(v)) if v > 1.0 => {
-            let secs = (r * 1000.0 / v) as i64;
+    pair(
+        s,
+        2,
+        false,
+        "RANGE",
+        &t.wp_range.map(|r| crate::widgets::distance(r * 1000.0)).unwrap_or("---".into()),
+        Color::Green,
+    );
+    let eta = t.jump.as_ref().and_then(|j| j.eta);
+    let straight = t.wp_range.zip(t.speed).filter(|(_, v)| *v > 1.0).map(|(r, v)| r * 1000.0 / v);
+    let ttg = match eta.or(straight) {
+        Some(secs) => {
+            let secs = secs as i64;
             if secs >= 3600 {
                 format!("{}H{:02}", secs / 3600, secs % 3600 / 60)
             } else {
@@ -481,6 +495,10 @@ fn nav(c: &Core, s: &mut Screen) {
         Color::Green,
     );
     pair(s, 4, false, "ALT", &fmt_alt(t.altitude), Color::Green);
+    if let Some(place) = t.place.last() {
+        s.left(11, "WHERE YOU ARE", Color::White, true);
+        s.left(12, &place.chars().take(COLS).collect::<String>(), Color::Cyan, false);
+    }
     if let Some(temp) = t.ext_temp {
         pair(s, 5, true, "OUTSIDE", &format!("{temp:.0}°C"), Color::Green);
     }

@@ -17,6 +17,8 @@ pub const BOX: u8 = 1;
 pub const INVERSE: u8 = 2;
 pub const FILL: u8 = 4;
 pub const DOUBLE: u8 = 8;
+/// A lit button: a dark tile in the accent color, with a thin edge.
+pub const TINT: u8 = 16;
 
 pub type Pt = (f64, f64);
 
@@ -50,27 +52,35 @@ impl From<Rgb> for Col<'_> {
 
 // ---- the font ----
 
-const FONT_FILES: [&str; 4] = ["consolab.ttf", "lucon.ttf", "courbd.ttf", "consola.ttf"];
+/// Bahnschrift is the DIN lettering of road signs and instruments: narrow, so more of it fits, and easy to read small.
+const FONT_FILES: [&str; 5] = ["bahnschrift.ttf", "consolab.ttf", "lucon.ttf", "courbd.ttf", "consola.ttf"];
+const MONO_FILES: [&str; 4] = ["consolab.ttf", "lucon.ttf", "courbd.ttf", "consola.ttf"];
 
-/// The monospaced bold font the game's MFDs look like (Consolas, then Lucida Console, then Courier New).
+/// The MFD pages' font.
 pub fn font() -> &'static fontdue::Font {
     static F: OnceLock<fontdue::Font> = OnceLock::new();
-    F.get_or_init(|| {
-        let dir = std::env::var_os("WINDIR")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| r"C:\Windows".into())
-            .join("Fonts");
-        for name in FONT_FILES {
-            if let Ok(bytes) = std::fs::read(dir.join(name)) {
-                if let Ok(f) =
-                    fontdue::Font::from_bytes(bytes, fontdue::FontSettings { scale: 64.0, ..Default::default() })
-                {
-                    return f;
-                }
+    F.get_or_init(|| installed(&FONT_FILES))
+}
+
+/// The font for screens made of same-sized cells, like the MCDU's (Consolas, then Lucida Console, then Courier New).
+pub fn mono_font() -> &'static fontdue::Font {
+    static F: OnceLock<fontdue::Font> = OnceLock::new();
+    F.get_or_init(|| installed(&MONO_FILES))
+}
+
+/// The first of these that Windows has.
+fn installed(files: &[&str]) -> fontdue::Font {
+    let dir =
+        std::env::var_os("WINDIR").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\Windows".into()).join("Fonts");
+    for name in files {
+        if let Ok(bytes) = std::fs::read(dir.join(name)) {
+            if let Ok(f) = fontdue::Font::from_bytes(bytes, fontdue::FontSettings { scale: 64.0, ..Default::default() })
+            {
+                return f;
             }
         }
-        panic!("no usable font found in {}", dir.display());
-    })
+    }
+    panic!("no usable font found in {}", dir.display());
 }
 
 #[derive(Clone, Copy)]
@@ -214,6 +224,8 @@ pub struct Painter {
     pub colors: HashMap<String, Rgb>,
     pub scale: std::cell::Cell<f64>,
     caches: RefCell<Caches>,
+    /// the icons and the bolder words of ink.rs
+    pub shapes: RefCell<crate::ink::Shapes>,
 }
 
 pub fn rgb_of(v: &serde_json::Value) -> Option<Rgb> {
@@ -237,7 +249,12 @@ impl Painter {
         }
         map.entry("fg".into()).or_insert((60, 255, 90));
         map.entry("dim".into()).or_insert((25, 110, 40));
-        Painter { colors: map, scale: std::cell::Cell::new(scale), caches: RefCell::new(Caches::default()) }
+        Painter {
+            colors: map,
+            scale: std::cell::Cell::new(scale),
+            caches: RefCell::new(Caches::default()),
+            shapes: Default::default(),
+        }
     }
 
     pub fn color<'a>(&self, c: impl Into<Col<'a>>) -> Rgb {
@@ -285,7 +302,7 @@ impl Painter {
 
     /// Draw (multi-line) text. anchor is a pygame.Rect attribute name. Flags: BOX outlines it (Hornet "selected"),
     /// INVERSE is a filled block, FILL a black background behind it, DOUBLE the game's double border (with BOX or
-    /// INVERSE; for cautions only, so they never look like a lit button). Boxes have cut corners. Returns the outer
+    /// INVERSE; for cautions only, so they never look like a lit button), TINT a dark tile with a thin edge (lit). Boxes have cut corners. Returns the outer
     /// rectangle.
     pub fn text<'a>(
         &self,
@@ -303,6 +320,7 @@ impl Painter {
         let (boxed, inverse, fill, double) =
             (flags & BOX != 0, flags & INVERSE != 0, flags & FILL != 0, flags & DOUBLE != 0);
         let ink = if inverse { (0, 0, 0) } else { col };
+        let tint = flags & TINT != 0;
         let masks: Vec<Rc<Mask>> = s.split('\n').map(|l| self.mask(l, size_px)).collect();
         let lh = rnd(self.linesize(size_px) as f64 * 0.92);
         let w = masks.iter().map(|m| m.w).max().unwrap_or(1);
@@ -311,16 +329,20 @@ impl Painter {
         let pad = self.px(4.0);
         let mut outer = if double {
             rect.inflate(pad * 6, pad * 3)
-        } else if boxed || inverse {
+        } else if boxed || inverse || tint {
             rect.inflate(pad * 3, pad)
         } else {
             rect.inflate(pad * 2, pad)
         };
-        if boxed || inverse {
+        if boxed || inverse || tint {
             outer.move_ip(0, self.cap_shift(size_px));
         }
         if inverse {
             self.tile(surf, outer, col, 0, 5.0);
+        } else if tint {
+            let edge = if color == Col::N("fg") { self.color("accent") } else { col };
+            self.tile(surf, outer, crate::styles::shade(edge, 0.26), 0, 5.0);
+            self.tile(surf, outer, edge, 2, 5.0);
         } else if fill {
             surf.fill((0, 0, 0), outer.inflate(pad * 2, pad * 2));
         }
@@ -411,6 +433,20 @@ impl Painter {
         ];
         let col = self.color(color);
         surf.draw_polygon(col, &pts, if w != 0 { self.px(w as f64) } else { 0 });
+    }
+
+    /// The faint color of scales, empty tracks and dividers.
+    pub fn faint(&self) -> Rgb {
+        crate::styles::shade(self.colors["dim"], 0.62)
+    }
+
+    /// Divider: a hairline with a short bright end on each side.
+    pub fn rule(&self, surf: &mut Surface, a: Pt, b: Pt) {
+        let (x0, x1, y, h, end) = (rnd(a.0), rnd(b.0), rnd(a.1), self.px(1.0), self.px(12.0));
+        surf.fill(self.faint(), Rect::new(x0, y, x1 - x0, h));
+        let accent = self.color("accent");
+        surf.fill(accent, Rect::new(x0, y, end, self.px(2.0)));
+        surf.fill(accent, Rect::new(x1 - end, y, end, self.px(2.0)));
     }
 
     /// Horizontal dotted divider.
@@ -537,6 +573,10 @@ pub fn osb_hit(n: u32, s: f64, lay: &Lay) -> Rect {
     }
 }
 
+/// How much of each blur the glow adds: a tight halo, and a wide one.
+pub const GLOW_TIGHT: f64 = 0.20;
+pub const GLOW_WIDE: f64 = 0.10;
+
 /// Cheap phosphor bloom: blurred copies added back on top.
 pub fn apply_glow(surf: &mut Surface, strength: f64) {
     if strength <= 0.0 {
@@ -548,7 +588,7 @@ pub fn apply_glow(surf: &mut Surface, strength: f64) {
     let mut tight = surf.smoothscale((w / 3).max(1), (h / 3).max(1));
     let wide = tight.smoothscale((w / 10).max(1), (h / 10).max(1));
     let mut wide = wide.smoothscale(tight.w, tight.h);
-    for (layer, k) in [(&mut tight, 0.35), (&mut wide, 0.30)] {
+    for (layer, k) in [(&mut tight, GLOW_TIGHT), (&mut wide, GLOW_WIDE)] {
         let m = (255.0 * (k * strength).min(1.0)) as u8;
         layer.fill_blend((m, m, m), None, Blend::Mult);
     }

@@ -67,28 +67,30 @@ The app uses three sources. Each one can fail on its own, and the app must work,
 
 ### 2.1 Telemetry (gRPC)
 
-Star Citizen can host a local gRPC service, `sc.game.telemetry.v1.GameTelemetryService`. CIG hasn't documented it. It
-sends a full snapshot about 20 times a second once you're in the world. The schema is embedded in `StarCitizen.exe`,
-and the app reads it from there (`sctelemetry.rs`), so it follows each patch without shipping CIG's files.
-`SC-MFD.exe --telemetry-schema <StarCitizen.exe>` prints it; the LIVE 4.10 dump is in
-[`telemetry-schema-live.proto`](telemetry-schema-live.proto).
+Star Citizen can host a local gRPC service, `sc.game.telemetry.v1.GameTelemetryService`. Since 5.0 it's official, with
+[documentation](https://developers.robertsspaceindustries.com/sc/sdk/5.0.0/telemetry/). It sends a full snapshot about
+20 times a second. The app reads the schema from `StarCitizen.exe` (`sctelemetry.rs`), so it follows each patch, and
+falls back to [`telemetry-schema-live.proto`](telemetry-schema-live.proto), built in, when it can't: the game's
+anti-cheat may not say where its exe is. `SC-MFD.exe --telemetry-schema <StarCitizen.exe>` prints a build's own.
 
-**Turning it on** (the app's settings page should show these steps and check them):
+**Turning it on**: Game Telemetry in the game's options (Comms, FOIP, VR & Head Tracking), or
+`server.game.telemetry.enabled = 1` in USER.cfg. It listens on 127.0.0.1:2942.
 
-| | LIVE 4.10 | PTU 5.0 |
-|---|---|---|
-| Environment | `GRPC_CLIENT_SERVER_ENABLED=1` | `GRPC_CLIENT_SERVER_ENABLED=1`, `GRPC_CLIENT_SERVER_PORT=<port>` (the default port is unknown, so always set it) |
-| USER.cfg | nothing | `server.game.telemetry.enabled = 1` and, for button actions, `server.game.telemetry.trigger.actions.enabled = 1` |
-| RPCs | `TelemetryStream` | `TelemetryStream`, `ListTriggerableActions`, `TriggerGameAction` |
+**The passphrase.** Every call needs `authorization: Bearer <passphrase>`. `passphrase.rs` finds it in USER.cfg or the
+newest profile's `attributes.xml`; `config.json`'s wins. When it can't tell which install is running, it tries each one's in turn, newest first. One it
+found is only sent to this PC.
 
-The environment variables are inherited from the RSI Launcher, so the launcher must be fully restarted (tray icon
-too). Game.log confirms it with a `GameTelemetryService ... 127.0.0.1:<port>` line, which the app can look for to tell
-the player exactly what's wrong.
+| The call ends with | The app says |
+|---|---|
+| connection refused | TELEMETRY OFF IN GAME |
+| 16 UNAUTHENTICATED, none sent; 14 UNAVAILABLE | NO PASSPHRASE FOUND |
+| 16 UNAUTHENTICATED | PASSPHRASE REFUSED, once every install's has been tried |
+| 8 RESOURCE_EXHAUSTED (too many wrong ones) | what it said before |
 
-Community reports say some late-November PTU 5.0 builds don't start the service at all. Treat the API as something
-that can disappear for a patch.
+A frame is a snapshot: a part that's missing doesn't apply now, and a `sequence` that stops means the data is frozen.
+The one exception is the tracked contract, whose details are only sent when they change.
 
-**What it carries** (LIVE 4.10 unless marked), and what the app does with it:
+**What it carries** (since 4.10 unless marked), and what the app does with it:
 
 | Data | Fields | Used now | Plan |
 |---|---|---|---|
@@ -106,13 +108,12 @@ that can disappear for a patch.
 | Events | spawn, dead, enter seat, leave seat, respawn, downed | not yet | page changes on enter/leave seat, "downed" alert |
 | Force feedback | axis resistance/damping, gunfire, stick shaker | no | out of scope (for FFB sticks) |
 | Turret | light amplification | no | turret page |
-| **PTU 5.0 adds** | hull health; shield level and per-face levels (1 = bubble, 2, 4 = quadrants, 6); master mode NAV/SCM and spooled | — | hull bar, shield-face display, NAV/SCM button state |
+| **5.0 adds** | hull; shield level and faces (1 = bubble, 2, or 4: front, back, left, right); master mode and spooled; quantum drive state, spool, calibration, destination, distance, time left; operator mode; location, jurisdiction, armistice; tracked contract; CrimeStat; manufacturer | shields, mode, jump, where, contract, body widgets; warnings; NAV button light; maker's colors | |
 
-**What it doesn't carry:** targets, radar contacts, scan results, location, server, power pips, cargo, quantum
-destination, missile count, current operator mode (guns mode can be inferred from `ready_to_fire`). Game.log fills
+**What it doesn't carry:** targets, radar contacts, scan results, server, power pips, cargo, missile count. Game.log fills
 some of these gaps; keybinds do the rest.
 
-**Writes (PTU 5.0 only).** `TriggerGameAction` presses one of 112 allowlisted actions without a keybind: lights,
+**Writes (5.0, not used yet).** `TriggerGameAction` presses one of 112 allowlisted actions without a keybind: lights,
 gear, VTOL, IFCS toggles, NAV/SCM, operator modes, power per group, quantum, radar ping (the only holdable action),
 docking, ATC, hail, flight ready, eject, self-destruct, emotes. No axes, no weapons fire, no countermeasures, no pips.
 The answer says whether it worked: OK, unknown, not available in this seat, rate limited, failed. Door and port actions
@@ -141,7 +142,7 @@ fire countermeasures, missiles, scanning and anything else that's not on the act
 
 - **Stale is not off.** No frame for 3 s means *unknown*: draw it dimmed, never as "power off" or "gear up".
 - **Absent is not false.** A missing optional section means this ship doesn't have it: hide the widget, don't show 0.
-- **Sentinels.** Altitude is FLT_MAX with no reference body; oxygen is 0..1 while the other vitals are 0..100; the G
+- **Sentinels.** Altitude is FLT_MAX with no reference body; each vital comes with its own maximum; the G
   max is a session peak; names end in an entity id (`_000000000001`) that must be stripped.
 - **Privacy.** The stream carries the aUEC balance. Never log it, never put it in a recording or a screenshot sent to
   the editor unless the player asks.
@@ -458,6 +459,11 @@ Now: HIT and missile alerts flash the frame. Next:
 - Brightness that follows the game's day/night (planet-side darkness can be guessed from air density and time of day
   later; for now a button).
 
+Done for FLY, SHIP and FIGHT: icons with short names, one look for each state of a button, the page picked by the
+moment (parked, take-off, cruise, jump, travel, landing, on foot, under attack), and a line that says what happened and
+why. A panel asks for one with `"view": "fly"`, `"ship"` or `"fight"`; without it, a panel is made of widgets. The game
+doesn't give targets, power levels, ATC's answer or how far a part has moved, so those aren't shown.
+
 ### 5.7 Panel sharing
 
 - Export and import panel packs (`.scmfd` = zip of panels + a manifest with the ship class and the keybind profile
@@ -568,7 +574,7 @@ with a station picker, a preview of all MFDs side by side, and copying panels be
 | **0.1** (done) | Rust port | Everything the Python app did, one 5 MB exe, editor with live preview. |
 | **0.2** (this) | Several MFDs, GPLv3 | Stations, shared services, one loop, `mfds.count` / `--mfds`, per-station folders, device/screen index and path, `--list` showing MFD controllers and screens, `--window --mfds N`, `--editor --mfd N`, per-device button lights. This document. |
 | **0.3** | Pairing and roles | Identify wizard, remembered pairing, container-ID auto-pairing if the hardware allows, station roles, per-station tray submenu, editor station picker, Show on MFD for any station. |
-| **0.4** | PTU 5.0 telemetry | Shields/hull page, countermeasures, weapons page, NAV/SCM, quantum fuel, events as situation triggers, telemetry setup checker, record/replay. |
+| **0.4** | 5.0 telemetry | Done: passphrase, shields and hull, NAV/SCM, quantum jump, contract, location, setup checker. Still to do: events as situation triggers, record/replay. |
 | **0.5** | Game actions | `TriggerGameAction` buttons with keybind fallback, live state on buttons, guarded actions, confirm on the button. |
 | **0.6** | Alerts and looks | Alert rules, themes, manufacturer themes, colour-blind palettes. |
 | **0.7** | Sharing | Panel packs, keybind check against actionmaps.xml. |
@@ -699,6 +705,6 @@ Phases, each usable on its own:
 
 ## Sources
 
-- Schema: dumped from the local LIVE 4.10 `StarCitizen.exe` with `--telemetry-schema` ([telemetry-schema-live.proto](telemetry-schema-live.proto)).
+- Schema: names, types and numbers from the [5.0 SDK](https://developers.robertsspaceindustries.com/sc/sdk/5.0.0/telemetry/), in `--telemetry-schema`'s own format ([telemetry-schema-live.proto](telemetry-schema-live.proto)).
 - PTU 5.0 behaviour, switches, trigger actions and data gotchas: [voidput/sc-telemetry](https://github.com/voidput/sc-telemetry) (API spec and triggerable-actions list, verified there on PTU 5.0.202, 2026-11-21).
 - Other community work: [SpartanWolf723/sc-telemetry-api](https://github.com/SpartanWolf723/sc-telemetry-api), [Purzifal/sc_make_proto](https://github.com/Purzifal/sc_make_proto), [beko.famkos.net](https://beko.famkos.net/2026/12/01/making-use-of-starcitizen-ship-telemetry-api/).

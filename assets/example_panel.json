@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "name": "SHIP",
+  "name": "MIXED",
   "buttons": {
     "1": {
       "label": "+",
@@ -69,14 +69,14 @@
       "preset": "shields_down"
     },
     "6": {
-      "label": "FLT RDY",
+      "label": "READY",
       "keys": "ralt+rctrl+rshift+r",
       "name": "FLIGHT READY",
       "state": "flight_ready",
       "preset": "flight_ready"
     },
     "7": {
-      "label": "PWR ALL",
+      "label": "ALL",
       "keys": "u",
       "name": "FLIGHT POWER ALL",
       "state": "power_all",
@@ -118,21 +118,21 @@
       "preset": "dock"
     },
     "13": {
-      "label": "HDLT",
+      "label": "LIGHTS",
       "keys": "l",
       "name": "HEADLIGHTS",
       "state": "lights",
       "preset": "headlights"
     },
     "i11": {
-      "label": "LAMP",
+      "label": "NIGHT",
       "keys": "ralt+l",
       "name": "LIGHT AMP",
       "state": "light_amp",
       "preset": "light_amp"
     },
     "i12": {
-      "label": "PORT\nLOCK",
+      "label": "LOCK",
       "keys": "ralt+k",
       "name": "PORT LOCK",
       "state": "doors_locked",
@@ -160,21 +160,21 @@
       "preset": "eject"
     },
     "19": {
-      "label": "XFRM",
+      "label": "WINGS",
       "keys": "lalt+k",
       "name": "SHIP TRANSFORM",
       "state": "transform",
       "preset": "transform"
     },
     "i16": {
-      "label": "STG",
+      "label": "STAGGER",
       "keys": "ralt+rctrl+rshift+comma",
       "name": "STAGGERED FIRE",
       "state": "staggered_fire",
       "preset": "stagger"
     },
     "20": {
-      "label": "TRT\n1-3",
+      "label": "TURR\n1-3",
       "choices": [
         "period",
         "rctrl+period",
@@ -208,24 +208,29 @@
   ],
   "colors": {
     "fg": [
-      80,
-      255,
-      100
+      240,
+      244,
+      248
     ],
     "info": [
-      70,
-      205,
-      95
+      172,
+      182,
+      194
     ],
     "dim": [
-      40,
-      150,
-      60
+      108,
+      118,
+      130
+    ],
+    "accent": [
+      120,
+      205,
+      240
     ],
     "warn": [
       255,
-      200,
-      40
+      196,
+      60
     ],
     "missile": [
       255,
@@ -234,13 +239,13 @@
     ],
     "alert": [
       255,
-      70,
-      50
+      82,
+      66
     ],
     "prompt": [
-      226,
-      237,
-      226
+      222,
+      160,
+      255
     ]
   },
   "style": {

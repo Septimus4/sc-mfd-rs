@@ -41,7 +41,7 @@ code is on https://crates.io, and `Cargo.lock` lists the exact versions.
 | windows-sys, windows-targets, windows-link | MIT or Apache 2.0 |
 | ICU4X crates (icu_*, zerovec, yoke, tinystr, litemap, writeable, zerotrie, potential_utf, utf8_iter) | Unicode License v3 |
 
-Text is drawn with a font that's already on your PC (Consolas, Lucida Console or Courier New, from Windows); no font is
+Text is drawn with a font that's already on your PC (Bahnschrift, Consolas, Lucida Console or Courier New, from Windows); no font is
 included in the program.
 
 ## Code and data from other projects
@@ -82,8 +82,10 @@ SOFTWARE.
 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). The list is shared under the same license.
 
 Star Citizen is a trademark of Cloud Imperium Rights LLC. This project is not made by, endorsed by or connected to
-Cloud Imperium Games, Roberts Space Industries or WINCTRL. It doesn't include anything from the game: the telemetry's
-format is read from your own copy of the game when the app runs, and kept only on your PC.
+Cloud Imperium Games, Roberts Space Industries or WINCTRL. It doesn't include any of the game's files: the
+telemetry's format is read from your own copy of the game when the app runs, and kept only on your PC. For when that
+can't be read, the app has a list of the 5.0 messages' names, types and numbers (`docs/telemetry-schema-live.proto`),
+written from Cloud Imperium Games' public SDK. The SDK itself is under their Star Citizen Developer Terms and Licence.
 
 ### The WINCTRL MCDU and UFC protocols: dcs-signal-converter and WwDevicesDotnet
 

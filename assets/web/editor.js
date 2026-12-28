@@ -980,8 +980,8 @@ function panelsPane() {
       add("usual", "The usual layout", "The same buttons, for you to set the keys")),
     full && el("p", { className: "hint" }, "That's as many as you can have. Delete one first.")),
   el("div", { className: "field" }, el("span", { className: "name" }, "Add a ready-made panel"),
-    el("p", { className: "hint" }, "Each has the buttons and widgets for one job. With several MFDs, give each one a job: "
-      + "FLIGHT on the left, SYSTEMS in the middle, COMBAT on the right. Buttons for keys that have changed between "
+    el("p", { className: "hint" }, "Each has the buttons and pages for one job. With several MFDs, give each one a job: "
+      + "FLY on the left, SHIP in the middle, FIGHT on the right. Buttons for keys that have changed between "
       + "versions of the game come without keys: record yours."),
     el("div", { className: "gallery" }, ...(info.ready_made || []).map(([k, name, about]) => add(`ready:${k}`, name, about)))));
   if (now.deleted.length) {
@@ -1197,7 +1197,8 @@ function doesBox(b) {
   if (type === "stopwatch") {
     list.push("Press to start or stop the stopwatch. Keep it down for a second to reset it.",
       "Lit while the stopwatch runs", "Nothing is sent, so it works on foot and while the game isn't active");
-    if (!Object.values(panel.widgets).flat().some((w) => w.type === "stopwatch")) list.push("To see its time, add the Stopwatch widget");
+    if (panel.view) list.push("Its time shows on the button");
+    else if (!Object.values(panel.widgets).flat().some((w) => w.type === "stopwatch")) list.push("To see its time, add the Stopwatch widget");
   }
   if (type === "open") {
     const target = panelOf(b.open);
@@ -1575,6 +1576,7 @@ async function loadPictures(kind, key) {
 function stylePane() {
   const own = Object.values(panel.buttons).filter((b) => b.symbol).length;
   return [el("div", { className: "head" }, el("h2", {}, "Style"), el("span", {}, "For the whole panel")), problemLine(),
+    panel.view && el("p", { className: "hint" }, "FLY, SHIP and FIGHT have their own icons and tiles, so these only change panels made of widgets."),
     looks("plus_minus", "+ and - buttons", own ? `${own} button${own === 1 ? " has its" : "s have their"} own style.` : null),
     looks("marks", "Button marks"),
     looks("black_marks", "Black-button marks", panel.style.marks === "upright" ? "Close-ups: green above, black below." : "Only for upright marks.",
@@ -1642,7 +1644,7 @@ function colorSets() {
   const grid = el("div", { className: "sets", role: "group", ariaLabel: "Color sets" });
   for (const set of allSets()) {
     const swatch = el("span", { className: "swatch" });
-    for (const id of ["fg", "info", "dim", "warn", "missile", "alert", "prompt"]) {
+    for (const id of ["fg", "info", "dim", "accent", "warn", "missile", "alert", "prompt"]) {
       const dot = el("i");
       dot.style.background = hex(set.colors[id]);
       swatch.append(dot);
@@ -2007,12 +2009,34 @@ function widgetRow(area, i) {
     })), open && el("div", { className: "settings" }, ...widgetSettings(item)));
 }
 
+/** Whether the middle of the panel is made of widgets, or is one of the views that change with the flight. */
+function middleField() {
+  const names = [["", "Widgets, which you arrange"], ...info.views];
+  return field("The middle shows", select(names, panel.view || "", (v) => {
+    chosenWidget = null;
+    const bare = !Object.values(panel.widgets).flat().length;
+    change((p) => {
+      if (v) p.view = v;
+      else delete p.view;
+      if (!v && bare) p.widgets = structuredClone(info.widgets.default);
+    });
+    draw();
+  }, "view"));
+}
+
 function widgetsPane() {
   const { widgets } = info;
+  if (panel.view) {
+    chosenWidget = null;
+    return [el("div", { className: "head" }, el("h2", {}, "Widgets")), problemLine(), middleField(),
+      el("p", { className: "hint" }, "Its page changes by itself: parked, taking off, flying, jumping, under attack, landing and "
+        + "on foot. The line at the bottom says what happened, and why. With only this panel on a switch position, SYM goes "
+        + "through its pages. You can change every button and its key, and the colors.")];
+  }
   if (!widgetAt(chosenWidget)) chosenWidget = null;
   const key = JSON.stringify(["widgets", panel.colors]);
   if (!pictures[key]) loadPictures("widgets", key);
-  const parts = [el("div", { className: "head" }, el("h2", {}, "Widgets")), problemLine(),
+  const parts = [el("div", { className: "head" }, el("h2", {}, "Widgets")), problemLine(), middleField(),
     el("p", { className: "hint" }, "Drag widgets on the preview, or use the arrows. They can't overlap, and the space for prompts is always kept free.")];
   for (const [area, { title }] of Object.entries(widgets.areas)) {
     const used = now.layout.room[area];
@@ -2131,9 +2155,10 @@ const TELEMETRY = {
   LIVE: ["good", "Ship data is arriving."],
   "WAITING FOR GAME": ["", "Waiting for Star Citizen."],
   "NO DATA - RECONNECTING": ["wait", "Connected, but there's no ship data yet. That's normal in the game's menus."],
-  "TELEMETRY OFF IN GAME": ["bad", "The game isn't sending it."],
+  "TELEMETRY OFF IN GAME": ["bad", "The game is running, but its telemetry is off."],
+  "NO PASSPHRASE FOUND": ["bad", "The game's telemetry passphrase wasn't found. It's in your game settings once Game Telemetry is on. If it's still not found, copy it to my-setup\\config.json (under telemetry, passphrase)."],
+  "PASSPHRASE REFUSED": ["bad", "The game didn't accept its telemetry passphrase. If you've just regenerated it, apply the game's settings. If you put one in my-setup\\config.json, check it: capitals matter."],
   "STREAM ENDED": ["wait", "The game stopped sending it."],
-  "CAN'T READ GAME FILES": ["bad", "The game's message format couldn't be read from its files, so there's no ship data. It's tried again when the game is updated. Details are in my-setup\\scmfd.log."],
   OFF: ["bad", "Switched off in my-setup\\config.json (under telemetry, enabled is false)."],
 };
 
@@ -2181,7 +2206,7 @@ function setupLeft() {
     if (!s.mfd.screen) left.push("Connect the MFD's screen");
     if (!s.mfd.mapped) left.push("Map the MFD's buttons");
     if (!s.mfd.calibrated) left.push("Calibrate the MFD's screen");
-    if (s.telemetry.windows === false) left.push("Switch on the game's telemetry");
+    if (s.telemetry.needs_you) left.push("Switch on the game's telemetry");
     if (!s.gamelog.reading) left.push("Find Game.log");
   }
   if (!info.settings.keys_checked) left.push("Check the keys");
@@ -2275,18 +2300,15 @@ function settingsPane() {
       yes(s.mfd.screen, "Its screen is connected.", "Its screen isn't connected. It needs its second USB cable, and DisplayLink's driver."),
       yes(s.mfd.mapped, "Its buttons are mapped.", "Its buttons need mapping: MENU, then MAP on the MFD."),
       yes(s.mfd.calibrated, "Its screen is calibrated.", "Its screen needs calibrating: MENU, then CAL on the MFD.")),
-    step(s.telemetry.windows === false ? false : s.telemetry.windows === true ? true : null,
-      s.telemetry.windows === false ? "Switch on the game's telemetry" : "The game's telemetry",
-      s.telemetry.windows === true ? state("good", "Switched on in Windows.")
-        : s.telemetry.windows === false ? state("bad", "Switched off in Windows. Without it, there's no ship data: power, shields, fuel, gear and the rest.")
-          : state("", "Windows can't say whether it's switched on."),
-      s.telemetry.windows === false && el("div", { className: "buttons" }, button("Switch it on", () => setApp("telemetry-on"))),
-      s.telemetry.note && el("p", { className: "hint" }, s.telemetry.note),
-      state(telemetry[0], telemetry[1])),
+    step(s.telemetry.live ? true : s.telemetry.needs_you ? false : null,
+      s.telemetry.needs_you ? "Switch on the game's telemetry" : "The game's telemetry",
+      state(telemetry[0], telemetry[1]),
+      !s.telemetry.live && el("p", { className: "hint" }, "Ship data (power, shields, fuel, gear and the rest) needs it, and it's off until you switch it on. "
+        + "In Star Citizen, open Options, then \"Comms, FOIP, VR & Head Tracking\", set Game Telemetry to Yes and apply. The passphrase is found by itself.")),
     step(Boolean(s.gamelog.reading), s.gamelog.reading ? "Game.log is found" : "Find Game.log",
       s.gamelog.reading ? el("p", { className: "state good path" }, s.gamelog.reading)
         : state("bad", "Not found yet. It's found by itself while Star Citizen runs, or choose it below."),
-      el("p", { className: "hint" }, `${s.gamelog.chosen ? "You chose this one. " : s.gamelog.reading ? "Found by itself. " : ""}Location, armistice, the exec hangar and REFUEL COMPLETE come from it.`),
+      el("p", { className: "hint" }, `${s.gamelog.chosen ? "You chose this one. " : s.gamelog.reading ? "Found by itself. " : ""}The exec hangar, monitored space and REFUEL COMPLETE come from it, and your location while there's no telemetry.`),
       path,
       el("div", { className: "buttons" },
         button("Use this file", () => { gamelogTyped = path.value; gamelogAsked = JSON.stringify(s.gamelog); setApp(`gamelog:${path.value}`); }),
@@ -2347,7 +2369,9 @@ function settingsPane() {
         + "them, except once you've ejected or died, when they aren't yours. Each one is in the preview's situations.")),
     s.auto_panels !== undefined && section("Panels",
       onOff("auto_panels", "Change panels by themselves, as each switch position says in the Panels tab", s.auto_panels, "auto-panels"),
-      el("p", { className: "hint" }, "Off, the switch, SYM and MENU are the only ways to change panels.")),
+      el("p", { className: "hint" }, "Off, the switch, SYM and MENU are the only ways to change panels."),
+      s.ship_colors !== undefined && onOff("ship_colors", "Use an accent color for whoever made the ship you're in", s.ship_colors, "ship-colors"),
+      s.ship_colors !== undefined && el("p", { className: "hint" }, "Gauges and lit buttons change color. Words, numbers, cautions and alerts keep theirs.")),
     s.ships && section("Ship list",
       onOff("ships", "Use the Star Citizen Wiki's ship list: each ship's usual name, and a dimmed EJECT in ships with no ejection seat",
         s.ships.use, "ships"),

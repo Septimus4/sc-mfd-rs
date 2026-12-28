@@ -9,8 +9,10 @@ use crate::keys::{self, Key};
 use crate::render::{
     inner_edge_point, osb_edge_point, rnd, Col, Lay, Painter, BASE, BOX, DOUBLE, EDGE_LINE_PX, FILL, INVERSE,
 };
+use crate::story::Level;
 use crate::telemetry::ShipData;
-use crate::{config, hangar, layout, styles, util, widgets};
+use crate::views::{Button, Leaf, Look, View};
+use crate::{config, hangar, layout, styles, util, views, widgets};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
@@ -40,6 +42,10 @@ pub trait Page {
     }
     /// something big is up that nothing may cover, such as the EJECT warning
     fn covered(&self, _c: &Core) -> bool {
+        false
+    }
+    /// it draws its own button labels, clock and corners
+    fn own_frame(&self) -> bool {
         false
     }
     /// upright mark at the screen edge beside each button label
@@ -134,7 +140,7 @@ pub fn game_text(running: Option<bool>, tel: &ShipData, status: &str) -> (String
             if tel.on_foot == Some(true) {
                 "ON FOOT".into()
             } else {
-                "RUNNING".into()
+                tel.game_state.filter(|s| *s != "IN GAME").unwrap_or("RUNNING").into()
             }
         });
         return (w.chars().take(GAME_LETTERS).collect(), "fg");
@@ -142,7 +148,7 @@ pub fn game_text(running: Option<bool>, tel: &ShipData, status: &str) -> (String
     if running == Some(false) || (running.is_none() && status == "WAITING FOR GAME") {
         return ("NOT RUNNING".into(), "dim");
     }
-    if ["TELEMETRY OFF IN GAME", "CAN'T READ GAME FILES", "OFF"].contains(&status) || status.starts_with("ERROR") {
+    if crate::sctelemetry::NEEDS_YOU.contains(&status) || status == "OFF" || status.starts_with("ERROR") {
         return ("NO SHIP DATA".into(), "warn");
     }
     ("WAITING FOR DATA".into(), "fg")
@@ -416,7 +422,13 @@ impl Page for HsiPage {
         };
         for d in (0..360).step_by(5) {
             let ln = w * if d % 10 == 0 { 0.028 } else { 0.014 };
-            p.line(s, polar(d as f64, r), polar(d as f64, r - ln), "fg", 2.0);
+            p.line(
+                s,
+                polar(d as f64, r),
+                polar(d as f64, r - ln),
+                if d % 10 == 0 { p.color("info") } else { p.faint() },
+                2.0,
+            );
         }
         for d in (0..360).step_by(30) {
             let l = match d {
@@ -428,7 +440,7 @@ impl Page for HsiPage {
             };
             p.text(s, &l, polar(d as f64, r - w * 0.062), 24.0, "fg", "center", 0);
         }
-        p.line(s, (cx, cy - r - w * 0.012), (cx, cy - r + w * 0.03), "fg", 3.0);
+        p.line(s, (cx, cy - r - w * 0.012), (cx, cy - r + w * 0.03), "accent", 4.0);
         p.text(
             s,
             &format!("{:03}", (util::pyround(hdg) as i64).rem_euclid(360)),
@@ -439,11 +451,11 @@ impl Page for HsiPage {
             BOX,
         );
         if let Some(b) = t.wp_bearing {
-            p.arrow(s, polar(b, r * 0.45), polar(b, r - w * 0.075), w * 0.03, "fg", 3.0);
-            p.line(s, polar(b + 180.0, r * 0.45), polar(b + 180.0, r - w * 0.075), "fg", 3.0);
+            p.arrow(s, polar(b, r * 0.45), polar(b, r - w * 0.075), w * 0.03, "accent", 3.0);
+            p.line(s, polar(b + 180.0, r * 0.45), polar(b + 180.0, r - w * 0.075), "accent", 3.0);
             let scale = HSI_SCALES[self.scale_i];
             if let Some(range) = t.wp_range.filter(|r| *r <= scale) {
-                p.circle(s, polar(b, r * 0.40 * range / scale), w * 0.014, "fg", 2.0);
+                p.circle(s, polar(b, r * 0.40 * range / scale), w * 0.014, "accent", 2.0);
             }
         }
         let u = w * 0.03;
@@ -457,14 +469,11 @@ impl Page for HsiPage {
         }
         p.text(s, &left, (w * 0.15, w * 0.11), 22.0, "fg", "topleft", 0);
         let right = if let (Some(name), Some(range)) = (&t.wp_name, t.wp_range) {
-            let ttg = (range * 1000.0 / speed.max(1.0)) as i64;
-            let b = t.wp_bearing.unwrap_or(0.0);
-            format!(
-                "{name}\n{:03}\u{b0} {range:4.1}KM\nTTG {:02}:{:02}",
-                (util::pyround(b) as i64).rem_euclid(360),
-                ttg / 60,
-                ttg % 60
-            )
+            let ttg = t.jump.as_ref().and_then(|j| j.eta).unwrap_or(range * 1000.0 / speed.max(1.0));
+            let b = t.wp_bearing.map(|b| format!("{:03}\u{b0} ", (util::pyround(b) as i64).rem_euclid(360)));
+            let name: String = name.chars().take(18).collect();
+            let far = widgets::distance(range * 1000.0);
+            format!("{name}\n{}{far}\nTTG {}", b.unwrap_or_default(), widgets::duration(ttg))
         } else {
             let mut r = t.vsi.map(|v| format!("VSI {v:+.0}")).unwrap_or_default();
             if let Some(g) = t.g {
@@ -498,27 +507,17 @@ impl SysPage {
     fn bar(c: &Core, s: &mut Surface, name: &str, v: Option<f64>, y: f64) {
         let p = &c.paint;
         let w = s.w as f64;
-        p.text(s, name, (w * 0.21, y), 22.0, "fg", "midleft", 0);
-        let bar = Rect::f(w * 0.32, y - w * 0.015, w * 0.34, w * 0.03);
-        p.rect(s, bar, "dim", 2.0);
-        let Some(v) = v else {
-            p.text(s, "--", (w * 0.79, y), 22.0, "dim", "midright", 0);
-            return;
+        let shift = |size: f64| p.cap_shift(p.px(size)) as f64;
+        p.text(s, name, (w * 0.19, y - shift(20.0)), 20.0, "info", "midleft", 0);
+        let color = match v {
+            None => "dim",
+            Some(v) if v > 0.3 => "fg",
+            Some(v) if v > 0.15 => "warn",
+            _ => "alert",
         };
-        let col = if v > 0.3 {
-            "fg"
-        } else if v > 0.15 {
-            "warn"
-        } else {
-            "alert"
-        };
-        p.rect(
-            s,
-            Rect::f(bar.x as f64 + 4.0, bar.y as f64 + 4.0, (bar.w - 8) as f64 * v, (bar.h - 8) as f64),
-            col,
-            0.0,
-        );
-        p.text(s, &format!("{}%", util::pyround(v * 100.0)), (w * 0.79, y), 22.0, col, "midright", 0);
+        widgets::level_bar(p, s, (w * 0.32, w * 0.68), y, v, color);
+        let text = v.map(|v| format!("{}%", util::pyround(v * 100.0))).unwrap_or_else(|| "--".into());
+        p.text(s, &text, (w * 0.81, y - shift(26.0)), 26.0, color, "midright", 0);
     }
 }
 
@@ -537,19 +536,23 @@ impl Page for SysPage {
                 row.iter().map(|n| (n.to_string(), caution_style(t.annun.get(*n).map(|s| s.as_str()), n))).collect();
             word_row(c, s, &items, w * (0.165 + 0.058 * r as f64), 22.0, 0.62);
         }
-        p.text(s, "POWER", (w / 2.0, w * 0.285), 18.0, "dim", "center", 0);
+        p.rule(s, (w * 0.18, w * 0.285), (w * 0.82, w * 0.285));
+        p.text(s, "POWER", (w / 2.0, w * 0.285), 17.0, "info", "center", FILL);
         for (r, row) in POWER_ROWS.iter().enumerate() {
             let items: Vec<_> = row.iter().map(|n| (n.to_string(), power_style(t, n))).collect();
             word_row(c, s, &items, w * (0.33 + 0.052 * r as f64), 20.0, 0.62);
         }
-        p.text(s, "FLIGHT", (w / 2.0, w * 0.432), 18.0, "dim", "center", 0);
+        p.rule(s, (w * 0.18, w * 0.432), (w * 0.82, w * 0.432));
+        p.text(s, "FLIGHT", (w / 2.0, w * 0.432), 17.0, "info", "center", FILL);
         let items: Vec<_> = IFCS_ROW
             .iter()
             .map(|n| (n.to_string(), if t.ifcs.get(*n).copied().unwrap_or(false) { "on" } else { "off" }))
             .collect();
         word_row(c, s, &items, w * 0.477, 20.0, 0.62);
-        for (i, (name, v)) in [("H2", t.h2), ("QT", t.qt), ("BST", t.boost.and_then(|b| b.1))].into_iter().enumerate() {
-            Self::bar(c, s, name, v, w * (0.55 + 0.058 * i as f64));
+        let bars =
+            [("HULL", t.hull), ("SHLD", t.shield), ("H2", t.h2), ("QT", t.qt), ("BST", t.boost.and_then(|b| b.1))];
+        for (i, (name, v)) in bars.into_iter().enumerate() {
+            Self::bar(c, s, name, v, w * (0.537 + 0.044 * i as f64));
         }
         let dep = |v: &Option<String>| matches!(v.as_deref(), Some("DEPLOYED") | Some("DEPLOYING"));
         let gear = if t.transit_of("gear") {
@@ -566,7 +569,7 @@ impl Page for SysPage {
             ("VTOL".to_string(), onoff(dep(&t.vtol))),
             ("LIGHTS".to_string(), onoff(t.lights == Some(true))),
         ];
-        word_row(c, s, &items, w * 0.74, 20.0, 0.62);
+        word_row(c, s, &items, w * 0.768, 20.0, 0.62);
     }
 }
 
@@ -934,9 +937,20 @@ pub struct ShipPage {
     pub choose_s: f64,
     pub widgets: serde_json::Value,
     pub groups: Vec<(String, String)>,
+    /// FLY, SHIP or FIGHT: the whole page is a view's (views.rs), not widgets
+    pub view: Option<View>,
+    /// the view's page you chose with SYM, or None while it follows the flight
+    pin: Option<usize>,
+    /// button -> the action it was made from
+    presets: HashMap<String, String>,
+    /// button -> (when its key was last sent, what its light said then), until the ship answers
+    sent: HashMap<String, (f64, Option<bool>)>,
 }
 
 const FG_CHECK_S: f64 = 0.5;
+/// How long a button waits for the ship to answer, and how long one without a light says its key went out.
+const ANSWER_S: f64 = 4.0;
+const SENT_S: f64 = 1.2;
 const CONFIRM_S: f64 = 2.0;
 const CONFIRM_MIN_S: f64 = 0.2;
 const RESET_AFTER_S: f64 = 1.0;
@@ -1005,6 +1019,10 @@ impl ShipPage {
             choose_s: 1.0,
             widgets: layout::default(),
             groups: Vec::new(),
+            view: None,
+            pin: None,
+            presets: HashMap::new(),
+            sent: HashMap::new(),
         };
         p.load(c);
         p
@@ -1036,6 +1054,13 @@ impl ShipPage {
         self.actions.clear();
         self.normal.clear();
         self.symbols.clear();
+        self.presets.clear();
+        self.sent.clear();
+        let view = c.cfg["ship_page"]["view"].as_str().and_then(views::view);
+        if view != self.view {
+            self.pin = None;
+        }
+        self.view = view;
         c.paint.colors.retain(|k, _| !k.starts_with("button "));
         self.choose_s = c.cfg["sc_keys"]["choose_s"].as_f64().map(|v| v.clamp(0.3, 5.0)).unwrap_or(1.0);
         let buttons = c.cfg["sc_keys"]["buttons"].as_object().cloned().unwrap_or_default();
@@ -1073,6 +1098,9 @@ impl ShipPage {
                 if util::truthy(&b["hold_alone"]) {
                     self.hold_alone.insert(n.clone());
                 }
+            }
+            if let Some(p) = b["preset"].as_str() {
+                self.presets.insert(n.clone(), p.to_string());
             }
             if let Some(col) = is_color(&b["color"]) {
                 let name = format!("button {n}");
@@ -1372,6 +1400,7 @@ impl ShipPage {
             self.hold = Some((n.to_string(), c.t, false));
             return;
         }
+        self.await_answer(c, n);
         self.send(c, &parsed, &combo, &name);
         if confirm == Some("always") && self.ejects.contains(n) {
             c.eject_sent();
@@ -1451,6 +1480,174 @@ impl ShipPage {
         self.trim_history();
     }
 
+    /// This button's key is on its way: its light shows that until the ship answers.
+    fn await_answer(&mut self, c: &Core, n: &str) {
+        let key = self.states.get(n).cloned().flatten();
+        let light = key.filter(|k| c.tel().live && !k.is_empty()).and_then(|k| c.tel().state_of(&k));
+        // Flight ready only switches on, so it has nothing to say when it already is
+        if light == Some(true) && self.presets.get(n).map(|p| p == "flight_ready").unwrap_or(false) {
+            return;
+        }
+        self.sent.insert(n.to_string(), (c.t, light));
+    }
+
+    /// Is a button waiting for the ship to answer?
+    pub fn waiting_for_answer(&self, c: &Core) -> bool {
+        self.sent.values().any(|(at, was)| was.is_some() && c.t - at < ANSWER_S)
+    }
+
+    fn update_sent(&mut self, c: &mut Core) {
+        if self.sent.is_empty() {
+            return;
+        }
+        let mut silent = Vec::new();
+        let (states, binds) = (&self.states, &self.binds);
+        self.sent.retain(|n, (at, was)| {
+            let since = c.t - *at;
+            let tel = c.tel();
+            let key = states.get(n).cloned().flatten().unwrap_or_default();
+            match was {
+                None => since < SENT_S,
+                Some(_) if tel.transit_of(&key) || tel.state_of(&key) != *was => false,
+                Some(_) if since < ANSWER_S => true,
+                Some(_) => {
+                    silent.extend(binds.get(n).map(|b| b.name.clone()));
+                    false
+                }
+            }
+        });
+        if let Some(who) = self.view.map(|v| v.who()) {
+            for name in silent {
+                let why = format!("{name} was sent, but nothing changed");
+                c.story.tell(c.t, Level::Warn, "warn", "NO ANSWER", &why, who);
+            }
+        }
+    }
+
+    /// The view's page to show: the one you chose, or the one for this moment.
+    pub fn leaf(&self, c: &Core, view: View) -> Leaf {
+        self.pin.and_then(|i| view.leaves().get(i).copied()).unwrap_or_else(|| view.leaf_now(c))
+    }
+
+    /// Has this panel a button for an action, with a key?
+    pub fn can_press(&self, preset: &str) -> bool {
+        self.presets.iter().any(|(n, p)| p == preset && self.binds.get(n).is_some_and(|b| b.parsed.is_some()))
+    }
+
+    pub fn pinned(&self) -> bool {
+        self.pin.is_some()
+    }
+
+    /// SYM on a view: its next page, which stays until you come round to the one that follows the flight.
+    pub fn turn_page(&mut self, c: &Core, by: i32) {
+        let Some(view) = self.view else { return };
+        let pages = view.leaves();
+        let place = |l: Leaf| pages.iter().position(|p| *p == l).unwrap_or(0) as i32;
+        let auto = place(view.leaf_now(c));
+        let at = self.pin.map(|i| i as i32).unwrap_or(auto);
+        let next = (at + by).rem_euclid(pages.len() as i32);
+        self.pin = (next != auto).then_some(next as usize);
+    }
+
+    /// Every button of a view, and MENU, with what each one is telling you.
+    pub fn buttons(&self, c: &Core, view: View) -> Vec<Button> {
+        let tel = c.tel();
+        let mut out = Vec::new();
+        for (n, b) in &self.binds {
+            let preset = self.presets.get(n).map(|p| p.as_str()).unwrap_or("");
+            let key = self.states.get(n).and_then(|k| k.as_deref()).filter(|k| !k.is_empty());
+            let state = key.filter(|_| tel.live).and_then(|k| tel.state_of(k));
+            let mut caption = b.label.clone();
+            if self.ejects.contains(n) {
+                caption = format!("{caption} ×2");
+            }
+            let flash = |f: (u32, f64), id: &str| f.0.to_string() == id && c.t - f.1 < 0.15;
+            let pressed = match n.strip_prefix('i') {
+                Some(i) => flash(c.inner_flash, i),
+                None => flash(c.osb_flash, n),
+            };
+            let look = if self.is_armed(c, n) {
+                if self.confirm.get(n) == Some(&"always") {
+                    Look::Danger
+                } else {
+                    Look::Next
+                }
+            } else if pressed {
+                Look::Next
+            } else if let Some(ch) = self.choosing.as_ref().filter(|ch| &ch.0 == n) {
+                caption = format!("{} {}", caption.split(['\n', ' ']).next().unwrap_or(""), ch.1 + 1);
+                Look::On
+            } else if self.hold.as_ref().is_some_and(|h| &h.0 == n && h.2) {
+                Look::On
+            } else if self.actions.contains_key(n) {
+                let (run, s) = (c.stopwatch.running(), c.stopwatch.seconds());
+                if run || s > 0.0 {
+                    caption = hangar::format_countdown(s);
+                }
+                if run {
+                    Look::On
+                } else {
+                    Look::Ready
+                }
+            } else if let Some(open) = self.opens.get(n) {
+                if !open.is_empty() && Some(open) == c.panel_id.as_ref() {
+                    Look::On
+                } else {
+                    Look::Ready
+                }
+            } else if self.needs_ship(c, n) && !self.in_game.contains(n) && !self.ejects.contains(n) {
+                Look::Nothing
+            } else if key.is_some_and(|k| tel.live && tel.transit_of(k)) {
+                Look::Moving(None)
+            } else if self.sent.contains_key(n) {
+                Look::Sent
+            } else {
+                let look = self.look_now(c, view, preset, state, key.is_some());
+                // without a key it still shows what the ship says, but there's nothing to press
+                let no_key = self.unset.contains(n) || (b.parsed.is_none() && !self.in_game.contains(n));
+                if no_key && matches!(look, Look::Ready | Look::Next) {
+                    Look::Off
+                } else {
+                    look
+                }
+            };
+            out.push(Button { id: n.clone(), icon: views::icon_of(preset), caption, look });
+        }
+        let menu = Button { id: "18".into(), icon: Some("menu"), caption: "MENU".into(), look: Look::Off };
+        out.push(if c.misl_alert {
+            Button { icon: Some("missile"), caption: "CLEAR".into(), look: Look::Warn, ..menu }
+        } else {
+            menu
+        });
+        out
+    }
+
+    /// A button at rest: lit, off, or the one to press now.
+    fn look_now(&self, c: &Core, view: View, preset: &str, state: Option<bool>, has_light: bool) -> Look {
+        let tel = c.tel();
+        match preset {
+            "decoy" if c.misl_alert => return Look::Next,
+            "thrusters" if views::engines_lost(tel) => return Look::Next,
+            "flight_ready" if state == Some(false) && self.leaf(c, view) == Leaf::Start => return Look::Next,
+            "quantum" => {
+                let j = tel.jump.as_ref().filter(|_| tel.live);
+                match j.map(|j| j.state.as_str()) {
+                    Some("ALIGNING") => return Look::Moving(j.map(|j| (j.spool + j.calibration) / 2.0)),
+                    Some("TRAVELING") => return Look::On,
+                    _ => {}
+                }
+            }
+            "eject" if self.no_eject_seat(c) => return Look::Off,
+            _ => {}
+        }
+        match state {
+            Some(true) => Look::On,
+            Some(false) => Look::Off,
+            None if has_light => Look::Off,
+            None => Look::Ready,
+        }
+    }
+
     fn choose(&mut self, c: &mut Core, n: &str) {
         match &mut self.choosing {
             None => {
@@ -1487,6 +1684,7 @@ impl ShipPage {
                 let b = &self.binds[&n];
                 let (parsed, combo, name) = (b.parsed.clone().unwrap_or_default(), b.combo.clone(), b.name.clone());
                 self.hold = None;
+                self.await_answer(c, &n);
                 self.send(c, &parsed, &combo, &name);
                 return;
             }
@@ -1760,25 +1958,35 @@ impl Page for ShipPage {
             self.fg_ok = Self::game_active(c);
         }
         self.update_fuel(c);
+        self.update_sent(c);
         c.ship_paused = self.paused(c);
     }
 
+    fn own_frame(&self) -> bool {
+        self.view.is_some()
+    }
+
     fn draw(&self, c: &Core, s: &mut Surface) {
+        if let Some(view) = self.view {
+            views::draw(self, c, s, view);
+            if self.warning_up(c) {
+                self.draw_warning(c, s);
+            }
+            return;
+        }
         let p = &c.paint;
         let w = s.w as f64;
         let gl = c.gl_state();
         self.draw_groups(c, s);
         widgets::draw_area(self, c, s, gl.as_ref(), "top");
         if self.widgets_in("top") {
-            p.dotted(s, (w * 0.22, w * 0.26), (w * 0.78, w * 0.26), "dim");
+            p.rule(s, (w * 0.18, w * 0.26), (w * 0.82, w * 0.26));
         }
         widgets::draw_area(self, c, s, gl.as_ref(), "middle");
         if self.binds.is_empty() && !layout::AREA_NAMES.iter().any(|a| self.widgets_in(a)) {
             let name = c.cfg["ship_page"]["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("PANEL");
             p.text(s, name, (w / 2.0, w * 0.40), 34.0, "dim", "center", 0);
             p.text(s, "EMPTY PANEL", (w / 2.0, w * 0.46), 20.0, "dim", "center", 0);
-        } else if !Self::target(c).is_empty() && !self.fg_ok {
-            p.text(s, "BUTTONS PAUSED: GAME NOT ACTIVE", (w / 2.0, w * 0.555), 22.0, "warn", "center", FILL);
         }
         let (text, color, until) = &self.note;
         let color = if color == "prompt" && c.alerting() { "alert" } else { color.as_str() };
@@ -1788,7 +1996,10 @@ impl Page for ShipPage {
             p.text(s, text, (w / 2.0, w * 0.61), 28.0, color, "center", FILL | BOX);
         }
         if self.widgets_in("bottom") {
-            p.dotted(s, (w * 0.22, w * 0.655), (w * 0.78, w * 0.655), "dim");
+            p.rule(s, (w * 0.18, w * 0.655), (w * 0.82, w * 0.655));
+        }
+        if !self.binds.is_empty() && !Self::target(c).is_empty() && !self.fg_ok {
+            p.text(s, "BUTTONS PAUSED: GAME NOT ACTIVE", (w / 2.0, w * 0.655), 18.0, "warn", "center", FILL);
         }
         widgets::draw_area(self, c, s, gl.as_ref(), "bottom");
     }
@@ -2257,11 +2468,13 @@ pub fn word_row(c: &Core, s: &mut Surface, items: &[(String, &'static str)], y: 
                 tile_height(c, size),
                 size,
             ),
-            "on" => {
-                p.text(s, text, pos, size, "info", "center", BOX);
-            }
-            "nominal" => {
-                p.text(s, text, pos, size, "dim", "center", BOX);
+            // a light that's there has a line under it, bright while it's on
+            "on" | "nominal" => {
+                let on = *style == "on";
+                p.text(s, text, pos, size, if on { "fg" } else { "dim" }, "center", 0);
+                let under = Rect::new(0, 0, rnd(w) - pad / 2, p.px(if on { 3.0 } else { 1.0 }))
+                    .anchored("midtop", (rnd(pos.0), rnd(y + p.px(size * 0.52) as f64)));
+                s.fill(if on { p.color("accent") } else { p.faint() }, under);
             }
             "alert" => {
                 p.text(s, text, pos, size, "alert", "center", 0);
@@ -2269,7 +2482,7 @@ pub fn word_row(c: &Core, s: &mut Surface, items: &[(String, &'static str)], y: 
             "soft_alert" => soft_text(c, s, text, pos, size, "alert", SOFT_TEXT),
             "soft_warn" => soft_text(c, s, text, pos, size, "warn", SOFT_WARN),
             "plain" => {
-                p.text(s, text, pos, size, "info", "center", 0);
+                p.text(s, text, pos, size, "fg", "center", 0);
             }
             _ => {
                 p.text(s, text, pos, size, "dim", "center", 0);
@@ -2301,7 +2514,7 @@ pub fn draw_hangar_lights(c: &Core, s: &mut Surface, lights: &[&str], y: f64, w:
     for (i, light) in lights.iter().enumerate() {
         let r = Rect::f(x0 + i as f64 * (w + gap), y, w, h);
         if *light == "green" {
-            p.tile(s, r, "fg", 0, 4.0);
+            p.tile(s, r, "accent", 0, 4.0);
         } else {
             p.tile(s, r, if *light == "red" { "alert" } else { "dim" }, 2, 4.0);
         }

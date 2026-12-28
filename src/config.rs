@@ -35,6 +35,7 @@ pub fn defaults() -> &'static Json {
             "alerts": {"hit": "strike", "missile": "spin"},
             "eject": {"signal_lost": true},
             "auto_panels": {"enabled": true},
+            "ship_colors": {"enabled": true},
             "effects": {"dim": true, "link": true, "ship_power": true, "death": true, "link_style": "plate"},
             "mcdu": {"enabled": true, "page": "menu", "brightness": 90, "key_lights": 60, "indicators": 80, "keys": {}},
             "ufc": {"enabled": true, "brightness": 80, "key_lights": 60, "hud_lights": 60, "scratchpad": "speed",
@@ -62,12 +63,13 @@ pub fn defaults() -> &'static Json {
             "sc_keys": {"send_to": "StarCitizen.exe", "hold_ms": 60, "max_hold_s": 2.0, "choose_s": 1.0, "buttons": {}},
             "hangar": {"enabled": true, "update": true, "refresh_hours": 6, "closing_soon_min": 30},
             "gamelog": {"enabled": true, "path": ""},
-            "telemetry": {"enabled": true, "address": "127.0.0.1:2942"},
+            "telemetry": {"enabled": true, "address": "127.0.0.1:2942", "passphrase": ""},
             "ship_page": {
                 "assist_defaults": {"ESP": true, "GSAFE": false, "LIMIT": false},
                 "groups": [],
                 "widgets": null,
-                "name": ""
+                "name": "",
+                "view": null
             },
             "style": {},
             "profiles": {
@@ -76,13 +78,14 @@ pub fn defaults() -> &'static Json {
                 "3": {"name": "SUPT", "home": "MENU"}
             },
             "colors": {
-                "fg": [80, 255, 100],
-                "info": [70, 205, 95],
-                "dim": [40, 150, 60],
-                "warn": [255, 200, 40],
+                "fg": [240, 244, 248],
+                "info": [172, 182, 194],
+                "dim": [108, 118, 130],
+                "accent": [120, 205, 240],
+                "warn": [255, 196, 60],
                 "missile": [255, 130, 20],
-                "alert": [255, 70, 50],
-                "prompt": [226, 237, 226]
+                "alert": [255, 82, 66],
+                "prompt": [222, 160, 255]
             }
         })
     })
@@ -217,11 +220,12 @@ pub fn load_config_in(folder: &std::path::Path, write_back: bool) -> std::io::Re
 }
 
 /// These belong to the panel, which has its own file, so they aren't saved here as well.
-pub const PANEL_PARTS: [&[&str]; 6] = [
+pub const PANEL_PARTS: [&[&str]; 7] = [
     &["sc_keys", "buttons"],
     &["ship_page", "groups"],
     &["ship_page", "widgets"],
     &["ship_page", "name"],
+    &["ship_page", "view"],
     &["colors"],
     &["style"],
 ];

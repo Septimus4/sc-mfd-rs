@@ -126,6 +126,45 @@ pub fn star_citizen(c: &Core, game_in_front: bool) -> Signals {
     s.num("cm.decoys", t.decoys.map(f64::from));
     s.num("cm.noise", t.noise.map(f64::from));
     s.flag("ship.quantum", Some(t.quantum));
+    let percent = |v: Option<f64>| v.map(|v| v * 100.0);
+    s.text("game.state", t.game_state);
+    s.text("ship.maker", t.maker.as_deref());
+    s.num("ship.air_density", t.air_density);
+    s.num("ship.hull", percent(t.hull));
+    s.num("shields.level", percent(t.shield));
+    if let [front, back, ..] = t.shield_faces[..] {
+        s.num("shields.front", Some(front * 100.0));
+        s.num("shields.back", Some(back * 100.0));
+    }
+    if let [_, _, left, right, ..] = t.shield_faces[..] {
+        s.num("shields.left", Some(left * 100.0));
+        s.num("shields.right", Some(right * 100.0));
+    }
+    s.num("shields.weakest", percent(t.shield_faces.iter().copied().reduce(f64::min)));
+    s.text("ship.mode", t.master_mode.map(|m| m.0));
+    s.flag("ship.mode_ready", t.master_mode.map(|m| m.1));
+    s.text("seat.mode", t.operator_mode.as_deref());
+    s.text("quantum.state", t.jump.as_ref().map(|j| j.state.as_str()));
+    s.num("quantum.spool", t.jump.as_ref().map(|j| j.spool * 100.0));
+    s.num("quantum.calibration", t.jump.as_ref().map(|j| j.calibration * 100.0));
+    s.num("quantum.eta", t.jump.as_ref().and_then(|j| j.eta));
+    s.text("place.name", t.place.last().map(|p| p.as_str()));
+    s.text("place.system", t.place.first().map(|p| p.as_str()));
+    s.text("place.jurisdiction", t.jurisdiction.as_deref());
+    s.flag("place.armistice", t.armistice);
+    s.num("crime_stat", t.crime.map(f64::from));
+    if let Some(k) = &t.contract {
+        s.text("contract.title", Some(&k.title));
+        s.text("contract.objective", Some(&k.objective));
+        s.num("contract.done", Some(k.done as f64));
+        s.num("contract.total", Some(k.total as f64));
+        s.num("contract.time_left", k.ends_at.map(|e| (e - crate::util::now()).max(0.0).floor()));
+    }
+    s.num("food", percent(t.food));
+    s.num("water", percent(t.water));
+    s.num("body_temp", t.body_temp);
+    s.num("heart_rate", t.heart_rate);
+    s.num("radiation", t.radiation);
     for (k, on) in &t.power {
         s.flag(&format!("power.{k}"), Some(*on));
     }
@@ -151,12 +190,13 @@ pub fn star_citizen(c: &Core, game_in_front: bool) -> Signals {
     s.num(
         "nav.time_to_go",
         match (t.wp_range, t.speed) {
+            _ if t.jump.as_ref().is_some_and(|j| j.eta.is_some()) => t.jump.as_ref().and_then(|j| j.eta),
             (Some(r), Some(v)) if v > 1.0 => Some((r * 1000.0 / v).floor()),
             _ => None,
         },
     );
-    s.num("health", t.health);
-    s.num("oxygen", t.oxygen);
+    s.num("health", percent(t.health));
+    s.num("oxygen", percent(t.oxygen));
     s.flag("on_foot", t.on_foot);
     s.num("ext_temp", t.ext_temp);
     s

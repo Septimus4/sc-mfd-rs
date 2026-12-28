@@ -37,8 +37,11 @@ $env:SCMFD_DATA = "$env:TEMP\scmfd-try"
 each MFD's frames cost:
 
 ```
-MFD 1: 300 updates, 50 drawn, 2 glows, 1 sent in 10 s; 0.9% of a core (0.2% updating)
+MFD 1: 219 updates, 219 drawn, 193 glows, 10 whole, 197 sent in 10 s; 7.0% of a core (1.3% updating, 1.9% sending)
 ```
+
+"Whole" counts the pages that were drawn from nothing. If it's close to "drawn", something on the page is stopping the app
+from redrawing only what changed.
 
 ## Tests
 
@@ -54,7 +57,9 @@ Some tests are left out (`#[ignore]`) because they need the real panels or print
 
 | Test | Needs | What it does |
 |---|---|---|
-| `frame_time` | nothing | how long each page takes to draw, with and without the glow |
+| `frame_time` | nothing | how long each page takes to draw: from nothing, unchanged, and as in flight |
+| `screens` | nothing | draws the ready-made panels in made-up Origin and RSI ships, as PNGs in the folder that `SCMFD_SCREENS` names |
+| `view_screens` | nothing | draws every page of FLY, SHIP and FIGHT, reached the way a flight does, in the same folder |
 | `print_glyphs` | nothing | prints a few MCDU glyphs as text, to check the font |
 | `segment_survey` | the UFC, app closed | lights the glass segments the map doesn't know, then every segment, then blanks it (only `SET_LCDS` is sent) |
 | `button_capture` | the UFC, app closed | names each control, waits for you to use it, and writes what it saw to `target/ufc-buttons.json` (read only) |
