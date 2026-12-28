@@ -808,8 +808,8 @@ impl FcuUi {
             _ => None,
         };
         g.vs = fit(vs, 4);
-        for side in 0..2 {
-            g.baro[side] = fit(value(4 + side), 4);
+        for (side, baro) in g.baro.iter_mut().enumerate() {
+            *baro = fit(value(4 + side), 4);
         }
         let lamps = Lamps {
             lit: LAMPS.iter().zip(&self.lamps).filter(|(_, b)| b.lit(s)).map(|(l, _)| l.2).collect(),
