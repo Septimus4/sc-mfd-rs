@@ -1,8 +1,11 @@
 # SC MFD
 
-SC MFD turns the WINCTRL CarrierAce MFD (and now MOZA's FMP18) into a Star Citizen panel. The MFD's buttons send your keybinds to the game,
+SC MFD turns the WINCTRL CarrierAce MFD into a Star Citizen panel. The MFD's buttons send your keybinds to the game,
 and its screen shows what your ship is doing, from Star Citizen 5.0's own telemetry. It drives other WINCTRL panels
 too, and you set it all up in an editor that runs in your browser.
+
+**Testers wanted:** 0.3.0 adds MOZA's FMP18, MA3F and MB7F, but nobody has tried it on the real panels yet. If you have
+one, [please help](#moza-testers-wanted).
 
 ![The FLY, SHIP and FIGHT panels side by side: speed and heading, systems, guns and shields](docs/images/panels.png)
 
@@ -47,9 +50,20 @@ You can also arrange a panel yourself from widgets, or start from MIXED, which h
 | MOZA FMP18 (the two DDIs and the AMPCD) | the same Star Citizen pages, buttons and knobs as the CarrierAce MFD. No button lights yet. **Not tried on a real one** |
 | MOZA MA3F (Airbus MCDU) and MB7F (Boeing CDU) | the same pages, keys and lamps as the WINCTRL MCDU. **Not tried on a real one** |
 
-The MOZA support was written from other people's notes, without the hardware. If you have one of these panels, please
-[say how it goes](https://github.com/Septimus4/sc-mfd-rs/issues): what to look for is in the
-[user guide](docs/user-guide.md#moza-panels).
+### MOZA testers wanted
+
+The MOZA support was written from other people's notes, without the hardware, so expect things to be wrong. If you have
+an FMP18, an MA3F or an MB7F, please try it and
+[open an issue](https://github.com/Septimus4/sc-mfd-rs/issues/new?title=MOZA%20test), also if everything works. Say:
+
+- which panel you have;
+- **FMP18:** whether each display is found, left and right are the right way round, the labels line up with the buttons,
+  and every button and knob does what its label says;
+- **MA3F / MB7F:** whether the pages come up, the keys and lamps work, and the panel's own pages and brightness are back
+  after you close the app (close MOZA Cockpit first: only one program can use the panel).
+
+Run `SC-MFD.exe -v` and add `my-setup/scmfd.log`. Read it through before you post it, as issues are public. How each
+panel should behave is in the [user guide](docs/user-guide.md#moza-panels).
 
 ## Getting it
 
