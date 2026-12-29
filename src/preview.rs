@@ -15,7 +15,7 @@ use crate::keys::Recorder;
 use crate::layout;
 use crate::pages::{button_id, Page, ShipPage};
 use crate::panel;
-use crate::render::{apply_glow, inner_anchor, inner_edge_point, osb_anchor, osb_edge_point, rnd};
+use crate::render::{apply_glow, inner_anchor, inner_edge_point, inner_lift, osb_anchor, osb_edge_point, rnd};
 use crate::styles;
 use crate::telemetry::{ShipData, Telemetry};
 use crate::util::{self, Json};
@@ -1181,29 +1181,19 @@ impl Preview {
             .map(|m| m.iter().map(|(k, b)| (k.clone(), b["label"].as_str().unwrap_or("").to_string())).collect())
             .unwrap_or_default();
         list.push(("18".into(), "MENU".into()));
+        let size_of = |key: &str, text: &str| p.label_size(text, size, &page.symbol_style(c, key));
         let mut rects: Vec<(String, Rect, char)> = Vec::new();
         for (key, text) in &list {
             let black = key.starts_with('i');
             let Ok(n) = (if black { &key[1..] } else { &key[..] }).parse::<u32>() else { continue };
-            let (x, y, anchor) = if black { inner_anchor(n, sf, &lay, inset) } else { osb_anchor(n, sf, &lay, inset) };
+            let (x, mut y, anchor) =
+                if black { inner_anchor(n, sf, &lay, inset) } else { osb_anchor(n, sf, &lay, inset) };
             let side = if black { inner_edge_point(n, sf, &lay).2 } else { osb_edge_point(n, sf, &lay).2 };
-            let (w, h) = if text == "+" || text == "-" {
-                let look = page.symbol_style(c, key);
-                let (w, h) = match look.as_str() {
-                    "boxed" => (38.0, 30.0),
-                    "circled" => (34.0, 34.0),
-                    "soft_keys" => (38.0, 32.0),
-                    "bent_arrows" => (24.0, 42.0),
-                    _ => (24.0, 20.0),
-                };
-                if look == "words" {
-                    p.measure("INC", size)
-                } else {
-                    (p.px(w), p.px(h))
-                }
-            } else {
-                p.measure(if text.is_empty() { " " } else { text }, size)
-            };
+            let (w, h) = size_of(key, text);
+            let osb = |n: u32| list.iter().find(|(k, _)| *k == n.to_string()).map(|(k, t)| size_of(k, t));
+            if let Some((lift, _)) = black.then(|| inner_lift(p, n, w, sf, &lay, osb)).flatten() {
+                y += styles::inward(side).1 as f64 * lift;
+            }
             let mut r = Rect::new(0, 0, w, h).anchored(anchor, (rnd(x), rnd(y)));
             if slider.get(key).copied() == Some("middle") {
                 r.move_ip(styles::inward(side).0 * p.px(styles::SLIDER_SHIFT), 0);
@@ -1434,5 +1424,42 @@ impl Preview {
 
     pub fn close(&mut self) {
         self.let_go();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn overlaps(panel: &Json) -> (Json, Vec<String>) {
+        let p = Preview::new(panel, None, &json!({}), None);
+        let (boxes, notes) = p.labels();
+        let text = notes.iter().filter_map(|n| n["text"].as_str().map(String::from)).collect();
+        (boxes, text)
+    }
+
+    /// No ready-made panel has labels on top of each other, or on its widgets.
+    #[test]
+    fn ready_made_labels_are_apart() {
+        for (id, _, _, _) in panel::READY_MADE {
+            let (_, notes) = overlaps(&panel::ready_made(id).unwrap());
+            assert!(notes.is_empty(), "{id}: {notes:?}");
+        }
+    }
+
+    /// A black button's label on the top or bottom row goes past its neighbours if it would touch them, and stays
+    /// level with them if there's room.
+    #[test]
+    fn a_long_label_between_two_others_moves_in() {
+        let b = |label: &str| json!({"label": label, "keys": "f9", "name": label});
+        let (boxes, notes) = overlaps(&json!({"format": 1, "name": "T", "buttons": {
+            "6": b("LIGHTS"), "i5": b("STAGGER"), "7": b("DOORS"), "9": b("A"), "i8": b("B"), "10": b("C"),
+            "20": b("TURR\n1-3"), "i16": b("STAGGER"), "19": b("WINGS")}}));
+        assert!(notes.is_empty(), "{notes:?}");
+        let edge =
+            |k: &str, far: bool| boxes[k][1].as_f64().unwrap() + if far { boxes[k][3].as_f64().unwrap() } else { 0.0 };
+        assert!(edge("i5", false) >= edge("6", true), "above: {boxes}");
+        assert!(edge("i16", true) <= edge("20", false), "below: {boxes}");
+        assert_eq!(edge("i8", false), edge("9", false));
     }
 }
