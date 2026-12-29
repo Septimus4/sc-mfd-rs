@@ -7,7 +7,8 @@ use crate::core::{Core, Label, Labels, Menu, PageId, Req};
 use crate::hw::HwEvent;
 use crate::keys::{self, Key};
 use crate::render::{
-    inner_edge_point, osb_edge_point, rnd, Col, Lay, Painter, BASE, BOX, DOUBLE, EDGE_LINE_PX, FILL, INVERSE,
+    inner_edge_point, inner_lift, osb_edge_point, rnd, Col, Lay, Painter, BASE, BOX, DOUBLE, EDGE_LINE_PX, FILL,
+    INVERSE,
 };
 use crate::story::Level;
 use crate::telemetry::ShipData;
@@ -2069,6 +2070,17 @@ fn draw_groups(page: &ShipPage, c: &Core, surf: &mut Surface, style: &str) {
     let size = util::f(&c.cfg, &["osb", "font_size"], 22.0);
     let dim = p.color("dim");
     let groups = members(page, s, &lay);
+    // how much further in a black button's label is, when it had to go past its neighbours
+    let lift = |b: &str, label: &str| -> i32 {
+        let Some(i) = b.strip_prefix('i').and_then(|i| i.parse().ok()) else { return 0 };
+        let size_of = |b: &str, label: &str| p.label_size(label, size, &page.symbol_style(c, b));
+        let osb = |n: u32| {
+            let b = n.to_string();
+            let label = page.binds.get(&b).map(|x| x.label.as_str()).or((n == 18).then_some("MENU"))?;
+            Some(size_of(&b, label))
+        };
+        inner_lift(p, i, size_of(b, label).0, s, &lay, osb).map(|l| rnd(l.0)).unwrap_or(0)
+    };
     let mut widest: HashMap<char, f64> = HashMap::new();
     for (side, _, rows) in &groups {
         for (_, b) in rows {
@@ -2080,7 +2092,7 @@ fn draw_groups(page: &ShipPage, c: &Core, surf: &mut Surface, style: &str) {
                     p.measure(label, size).0
                 }
             } else {
-                p.measure(label, size).1
+                p.measure(label, size).1 + lift(b, label)
             } as f64;
             let e = widest.entry(*side).or_insert(p.px(24.0) as f64);
             *e = e.max(w);

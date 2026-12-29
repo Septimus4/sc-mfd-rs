@@ -19,8 +19,8 @@ use crate::panel::{self, Store};
 use crate::power::{reached_menu, GameWatch, PowerRules};
 use crate::release::{self, Releases};
 use crate::render::{
-    apply_glow, inner_anchor, inner_edge_point, osb_anchor, osb_edge_point, osb_hit, rnd, Painter, BASE, BLACK_MARK_PX,
-    EDGE_LINE_PX, INVERSE, MARK_PX, TINT,
+    apply_glow, inner_anchor, inner_edge_point, inner_lift, osb_anchor, osb_edge_point, osb_hit, rnd, Painter, BASE,
+    BLACK_MARK_PX, EDGE_LINE_PX, INVERSE, MARK_PX, TINT,
 };
 use crate::screen::{find_screen, Screen};
 use crate::sctelemetry::GameTelemetry;
@@ -2959,6 +2959,19 @@ fn draw_frame(c: &Core, page: &dyn Page, sym: &mut Surface, s: i32) {
                     draw_mark(p, sym, ex, ey, side, black, tick);
                 } else {
                     styles::draw_mark(p, sym, ex, ey, side, black, tick, inset, &text, &c.style);
+                }
+            }
+            if black {
+                let size = |id: &str, text: &str| p.label_size(text, fs, &page.symbol_style(c, id));
+                let osb = |n: u32| labels.get(&n).map(|l| size(&n.to_string(), &l.text));
+                if let Some((lift, clear)) = inner_lift(p, n, size(&bid, &lab.text).0, sf, &lay, osb) {
+                    let d = styles::inward(side).1 as f64;
+                    y += d * lift;
+                    if clear {
+                        let (from, to) = (rnd(ey + d * p.px(18.0) as f64), rnd(y - d * p.px(1.0) as f64));
+                        let w = p.px(1.0);
+                        sym.fill(p.faint(), Rect::new(rnd(ex) - w / 2, from.min(to), w, (to - from).abs()));
+                    }
                 }
             }
             if (side == 'L' || side == 'R') && text != "+" && text != "-" {

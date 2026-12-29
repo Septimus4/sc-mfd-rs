@@ -474,6 +474,22 @@ impl Painter {
         (w, lh * (lines.len() as i32 - 1) + drawn)
     }
 
+    /// The same for a button label, where "+" and "-" can be symbols. look: the symbols' style.
+    pub fn label_size(&self, text: &str, size: f64, look: &str) -> (i32, i32) {
+        if text != "+" && text != "-" {
+            return self.measure(if text.is_empty() { " " } else { text }, size);
+        }
+        let (w, h) = match look {
+            "words" => return self.measure(if text == "+" { "INC" } else { "DEC" }, size),
+            "boxed" => (38.0, 30.0),
+            "circled" => (34.0, 34.0),
+            "soft_keys" => (38.0, 32.0),
+            "bent_arrows" => (24.0, 42.0),
+            _ => (24.0, 20.0),
+        };
+        (self.px(w), self.px(h))
+    }
+
     pub fn line<'a>(&self, surf: &mut Surface, a: Pt, b: Pt, color: impl Into<Col<'a>>, w: f64) {
         surf.draw_line(self.color(color), a, b, self.px(w));
     }
@@ -558,6 +574,35 @@ pub fn inner_anchor(i: u32, s: f64, lay: &Lay, inset: f64) -> (f64, f64, &'stati
 /// (x, y, rect anchor) where OSB n's label goes.
 pub fn osb_anchor(n: u32, s: f64, lay: &Lay, inset: f64) -> (f64, f64, &'static str) {
     anchor_of(osb_edge_point(n, s, lay), inset)
+}
+
+/// Inner buttons on the top and bottom rows are only half a pitch from their neighbours, too close for most words. If
+/// inner button i's label (w wide) would touch an OSB's, it goes further in, past it: how far, and whether a line from
+/// the button to the label stays clear of the others. osb: the size of an OSB's label, if it has one.
+pub fn inner_lift(
+    p: &Painter,
+    i: u32,
+    w: i32,
+    s: f64,
+    lay: &Lay,
+    osb: impl Fn(u32) -> Option<(i32, i32)>,
+) -> Option<(f64, bool)> {
+    let (x, _, side) = inner_edge_point(i, s, lay);
+    let first = match side {
+        'T' => 6,
+        'B' => 16,
+        _ => return None,
+    };
+    let (mut past, mut clear) = (0, true);
+    for n in first..first + 5 {
+        let Some((ow, oh)) = osb(n) else { continue };
+        let apart = (osb_edge_point(n, s, lay).0 - x).abs();
+        if apart < (w + ow) as f64 / 2.0 + p.px(12.0) as f64 {
+            past = past.max(oh);
+            clear &= apart > ow as f64 / 2.0 + p.px(8.0) as f64;
+        }
+    }
+    (past > 0).then(|| ((past + p.px(8.0)) as f64, clear))
 }
 
 /// Clickable zone for OSB n (window preview mouse clicks).
