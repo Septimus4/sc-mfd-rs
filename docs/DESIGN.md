@@ -1,6 +1,6 @@
 # SC MFD: design and plan
 
-Status: draft, 2026-12-07. Covers the app as it is (the Rust port, v0.1), what v0.2 adds (several MFDs), and where it
+Status: draft, 2026-12-07. Covers the app as it is (v0.1), what v0.2 adds (several MFDs), and where it
 should go from there. It's written for people who play Star Citizen with a HOTAS or HOSAS and a cockpit of button
 boxes and screens, and for whoever works on the code.
 
@@ -571,7 +571,7 @@ with a station picker, a preview of all MFDs side by side, and copying panels be
 
 | Version | Goal | Contents |
 |---|---|---|
-| **0.1** (done) | Rust port | Everything the Python app did, one 5 MB exe, editor with live preview. |
+| **0.1** (done) | First version | One MFD, one 5 MB exe, editor with live preview. |
 | **0.2** (this) | Several MFDs, GPLv3 | Stations, shared services, one loop, `mfds.count` / `--mfds`, per-station folders, device/screen index and path, `--list` showing MFD controllers and screens, `--window --mfds N`, `--editor --mfd N`, per-device button lights. This document. |
 | **0.3** | Pairing and roles | Identify wizard, remembered pairing, container-ID auto-pairing if the hardware allows, station roles, per-station tray submenu, editor station picker, Show on MFD for any station. |
 | **0.4** | 5.0 telemetry | Done: passphrase, shields and hull, NAV/SCM, quantum jump, contract, location, setup checker. Still to do: events as situation triggers, record/replay. |

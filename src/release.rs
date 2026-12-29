@@ -13,7 +13,7 @@ const CHECK_EVERY_S: f64 = 24.0 * 3600.0;
 pub fn page() -> String {
     match REPO {
         Some(r) => format!("https://github.com/{r}/releases/latest"),
-        None => "https://github.com/poxin13/sc-mfd".into(),
+        None => concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/latest").into(),
     }
 }
 

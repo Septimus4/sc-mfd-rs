@@ -1271,7 +1271,7 @@ fn stem(p: &Path) -> String {
     p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-/// Your files, all inside my-setup (see the Python original for the layout).
+/// Your files, all inside my-setup (the user guide lists them).
 #[derive(Clone)]
 pub struct Store {
     pub folder: PathBuf,

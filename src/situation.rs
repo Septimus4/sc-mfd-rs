@@ -1,6 +1,6 @@
 //! What you're doing in the game, from its telemetry: on foot, or seated in which ship and which kind of seat, and
 //! whether that ship's power is on. The effects and the panels that change by themselves both follow this.
-//! See the Python original's docstring for the situation keys (foot, seat, seat:ROLE, ship:NAMES[:ROLE]).
+//! A situation's key is one of: foot, seat, seat:ROLE, ship:NAMES, ship:NAMES:ROLE.
 use crate::telemetry::ShipData;
 
 pub const SETTLE_S: f64 = 0.35;

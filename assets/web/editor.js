@@ -2149,7 +2149,7 @@ let appFollowing = false;
 let gamelogTyped = null;     // what you've typed for Game.log, so it isn't lost when the page is redrawn
 let gamelogAsked = null;     // Game.log as the MFD app had it when you chose one, until it answers
 // where a newer version is. It's written here, so no address from anywhere else is ever opened
-const RELEASES_PAGE = "https://github.com/poxin13/sc-mfd/releases/latest";
+const RELEASES_PAGE = "https://github.com/Septimus4/sc-mfd-rs/releases/latest";
 
 const TELEMETRY = {
   LIVE: ["good", "Ship data is arriving."],

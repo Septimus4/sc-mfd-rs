@@ -1,6 +1,6 @@
 //! Brightness of the MFD's button lights (one green backlight shared by every button). The command is 14 bytes: 02,
-//! the part ID (low byte first), 00 00 03 49, the light's number, its level (0-255), then zeros. Confirmed on the
-//! real MFD by the original project.
+//! the part ID (low byte first), 00 00 03 49, the light's number, its level (0-255), then zeros. Confirmed on a
+//! real MFD.
 use crate::latest::Latest;
 use crate::util::Json;
 use std::sync::{Arc, Mutex};

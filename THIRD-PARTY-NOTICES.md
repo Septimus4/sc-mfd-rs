@@ -3,8 +3,7 @@
 SC MFD (Rust) is free software under the GNU General Public License, version 3 or (at your option) any later version.
 See `LICENSE`.
 
-It started as a Rust port of [SC MFD](https://github.com/poxin13/sc-mfd) by poxin13. The original is under the MIT
-License, which allows this; its notice is kept here as that license requires:
+Parts of it come from an earlier program under the MIT License. Its notice is kept here, as that license requires:
 
 ```
 MIT License

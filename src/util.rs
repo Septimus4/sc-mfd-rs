@@ -351,7 +351,7 @@ mod tests {
 
     #[test]
     fn rounding_is_pythons() {
-        // half to even, as the original app (Python) rounded, so levels and positions come out the same
+        // half to even: levels and positions have always been rounded this way, so saved setups come out the same
         assert_eq!(pyround(0.5), 0.0);
         assert_eq!(pyround(1.5), 2.0);
         assert_eq!(pyround(2.5), 2.0);

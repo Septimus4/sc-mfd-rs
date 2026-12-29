@@ -1,6 +1,6 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 // SC MFD (Rust): a Star Citizen display for the WINCTRL CarrierAce MFD.
-// Copyright (C) 2026 the SC MFD (Rust) authors. Based on poxin13/sc-mfd, (c) 2026 poxin13, MIT License.
+// Copyright (C) 2026 the SC MFD (Rust) authors. Parts are under the MIT License: see THIRD-PARTY-NOTICES.md.
 //
 // This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
 // License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later
@@ -8,7 +8,7 @@
 // warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
 // You should have received a copy of it along with this program (LICENSE); if not, see <https://www.gnu.org/licenses/>.
 
-//! SC MFD: turns the WINCTRL CarrierAce MFD into a Star Citizen panel. Started as a Rust port of poxin13/sc-mfd.
+//! SC MFD: turns the WINCTRL CarrierAce MFD into a Star Citizen panel.
 //!
 //! SC-MFD.exe runs the MFD app (with any of its options), and SC-MFD.exe --editor opens the editor.
 
@@ -337,8 +337,8 @@ fn run_app(args: Args) -> i32 {
     if snapshot.is_some() {
         attach_console();
     }
-    // Before touching the log: it belongs to the MFD app that's running, if there is one. This lock is the same one
-    // the original app uses, so two versions can never react to the same button.
+    // Before touching the log: it belongs to the MFD app that's running, if there is one. This lock has the same name
+    // in every version, so two of them can never react to the same button.
     if args.replace && snapshot.is_none() {
         close_running(10.0);
     }
