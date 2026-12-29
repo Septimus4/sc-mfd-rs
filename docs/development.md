@@ -51,7 +51,8 @@ cargo test
 
 That runs everything that doesn't need the hardware: the pages all draw, the glow cache gives the same picture as a
 fresh glow, the binding language, the signals, the settings commands, the editor's file whitelist and key check,
-version numbers, the UFC glass and segment map, the MCDU screen, the device safety checks, and more.
+version numbers, the UFC glass and segment map, the MCDU screen, a made-up MOZA CDU, the device safety
+checks, and more.
 
 Some tests are left out (`#[ignore]`) because they need the real panels or print things to look at:
 
@@ -60,6 +61,7 @@ Some tests are left out (`#[ignore]`) because they need the real panels or print
 | `frame_time` | nothing | how long each page takes to draw: from nothing, unchanged, and as in flight |
 | `screens` | nothing | draws the ready-made panels in made-up Origin and RSI ships, as PNGs in the folder that `SCMFD_SCREENS` names |
 | `view_screens` | nothing | draws every page of FLY, SHIP and FIGHT, reached the way a flight does, in the same folder |
+| `square_screens` | nothing | the same on a MOZA FMP18 display (800x800, no black buttons) |
 | `print_glyphs` | nothing | prints a few MCDU glyphs as text, to check the font |
 | `segment_survey` | the UFC, app closed | lights the glass segments the map doesn't know, then every segment, then blanks it (only `SET_LCDS` is sent) |
 | `button_capture` | the UFC, app closed | names each control, waits for you to use it, and writes what it saw to `target/ufc-buttons.json` (read only) |

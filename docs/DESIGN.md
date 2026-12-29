@@ -317,6 +317,10 @@ Their buttons already reach the game as an ordinary joystick, so the work is the
 displays and lights. Each needs its HID output protocol worked out (community projects have done some of it for
 flight sims), one device at a time, without ever writing blindly to a device that isn't confirmed.
 
+**MOZA** makes panels of the same kinds. The FMP18's three displays (`Model` in src/config.rs) and the MA3F and MB7F
+(src/moza.rs) are written from other projects' notes and wait for someone to try them. Still to do: the FMP18's button
+lights and front panel, once somebody has worked out their commands; the MA3F's autopilot panel (EFCM), the same.
+
 ### 4.6 The MCDU (done, first version)
 
 `src/mcdu.rs` (the device) and `src/mcdu_pages.rs` (what it shows), run by MFD 1. The protocol is cbass2404's

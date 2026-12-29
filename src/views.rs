@@ -583,10 +583,13 @@ impl<'a> V<'a> {
             _ if d.nav => ("NAV", self.accent),
             _ => ("SCM", self.white),
         };
-        self.fitted(46.0, 34.0, mode, 30.0, col, 'c', true, 76.0);
-        self.t(46.0, 62.0, "MODE", 16.0, self.grey, 'c');
+        // a FMP18 display's glass has round corners, so there they sit further in
+        let (dx, dy) = if c.panel_size.0 == c.panel_size.1 { (14.0, 12.0) } else { (0.0, 0.0) };
+        let (left, right, top, bottom) = (46.0 + dx, 722.0 - dx, dy, -dy);
+        self.fitted(left, 34.0 + top, mode, 30.0, col, 'c', true, 76.0);
+        self.t(left, 62.0 + top, "MODE", 16.0, self.grey, 'c');
         let clock = hangar::clock(util::now(), c.clock_style(), false);
-        self.t(722.0, 34.0, &clock, 26.0, self.white, 'c');
+        self.t(right, 34.0 + top, &clock, 26.0, self.white, 'c');
         let (link, col) = if c.hw.mfd.is_none() && c.args.snapshot.is_none() {
             ("NO MFD", self.warn)
         } else if d.live {
@@ -597,21 +600,21 @@ impl<'a> V<'a> {
             (d.source, self.warn)
         };
         let w = self.width(link, 16.0, false);
-        self.t(727.0, 62.0, link, 16.0, self.grey, 'c');
-        self.dot(727.0 - w / 2.0 - 11.0, 62.0, 5.0, col);
+        self.t(right + 5.0, 62.0 + top, link, 16.0, self.grey, 'c');
+        self.dot(right - 6.0 - w / 2.0, 62.0 + top, 5.0, col);
         let (which, name) = match view {
             View::Fly => (0, "FLY"),
             View::Ship => (1, "SHIP"),
             View::Fight => (2, "FIGHT"),
         };
-        self.b(46.0, 722.0, name, 22.0, self.white, 'c');
+        self.b(left, 722.0 + bottom, name, 22.0, self.white, 'c');
         for i in 0..3 {
             let col = if i == which { self.accent } else { self.faint };
-            self.fill(24.0 + i as f64 * 16.0, 744.0, 12.0, 4.0, col);
+            self.fill(left - 22.0 + i as f64 * 16.0, 744.0 + bottom, 12.0, 4.0, col);
         }
         let (icon, value, col) = small;
-        self.icon(icon, 722.0, 706.0, 30.0, col, 2.1);
-        self.b(722.0, 738.0, &value, 22.0, col, 'c');
+        self.icon(icon, right, 706.0 + bottom, 30.0, col, 2.1);
+        self.b(right, 738.0 + bottom, &value, 22.0, col, 'c');
     }
 
     /// Which moment this is, and how it's known.

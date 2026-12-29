@@ -826,6 +826,86 @@ pub fn apply(panel: &Json, cfg: &mut Json) {
     cfg["style"] = panel["style"].clone();
 }
 
+/// WEAPONS, THRUSTERS and SHIELDS with their + and - fill one side of an MFD with black buttons, as (its button there,
+/// what's on it, the green button it moves to on an MFD without any): a side each, with DOORS and LOCK in their old place.
+const POWER_MOVES: [(&str, &str, &str); 11] = [
+    ("1", "weapons_up", "1"),
+    ("i1", "weapons", "2"),
+    ("2", "weapons_down", "3"),
+    ("i2", "thrusters_up", "8"),
+    ("3", "thrusters", "9"),
+    ("i3", "thrusters_down", "10"),
+    ("4", "shields_up", "11"),
+    ("i4", "shields", "12"),
+    ("5", "shields_down", "13"),
+    ("11", "doors", "4"),
+    ("12", "port_lock", "5"),
+];
+
+/// A panel for an MFD with only green buttons, and the names of the buttons there's no room for. Its black ones move to
+/// free green ones, on the same side if there's one.
+pub fn on_green(panel: &Json) -> (Json, Vec<String>) {
+    let mut out = panel.clone();
+    let Some(had) = panel["buttons"].as_object().filter(|b| b.keys().any(|k| k.starts_with('i'))) else {
+        return (out, Vec::new());
+    };
+    let mut buttons = had.clone();
+    let mut moved: Vec<String> = Vec::new();
+    let as_made = POWER_MOVES.iter().all(|(id, preset, to)| {
+        had.get(*id).is_some_and(|b| b["preset"] == json!(preset))
+            && (!had.contains_key(*to) || POWER_MOVES.iter().any(|m| m.0 == *to))
+    });
+    if as_made {
+        for (id, _, _) in POWER_MOVES {
+            buttons.remove(id);
+        }
+        for (id, _, to) in POWER_MOVES {
+            buttons.insert(to.into(), had[id].clone());
+            moved.push(id.into());
+        }
+    }
+    // a + or - goes last: it says the least on its own
+    let mut black: Vec<String> = buttons.keys().filter(|k| k.starts_with('i')).cloned().collect();
+    black.sort_by_key(|k| {
+        let preset = had[k]["preset"].as_str().unwrap_or("");
+        (preset.ends_with("_up") || preset.ends_with("_down"), k[1..].parse().unwrap_or(0))
+    });
+    let mut left_out = Vec::new();
+    for id in black {
+        let Some(b) = buttons.remove(&id) else { continue };
+        let side = (id[1..].parse::<u32>().unwrap_or(1).max(1) - 1) / 4;
+        let mut free = (1..=20).filter(|n| *n != MENU_OSB && !buttons.contains_key(&n.to_string()));
+        let to = free.clone().find(|n| (n - 1) / 5 == side).or_else(|| free.next());
+        match to {
+            Some(n) => drop(buttons.insert(n.to_string(), b)),
+            None => left_out.push(title(&id, &b)),
+        }
+        moved.push(id);
+    }
+    out["buttons"] = Value::Object(buttons);
+    if let Some(groups) = out["groups"].as_array_mut() {
+        groups.retain(|g| {
+            g.as_array().is_some_and(|ends| !ends.iter().any(|e| moved.iter().any(|m| Some(m.as_str()) == e.as_str())))
+        });
+    }
+    (out, left_out)
+}
+
+/// Put a panel into the app's settings as the MFD in them can show it. How many buttons there's no room for.
+pub fn apply_for(panel: &Json, cfg: &mut Json) -> usize {
+    if !config::green_only(cfg) {
+        apply(panel, cfg);
+        return 0;
+    }
+    let (panel, left_out) = on_green(panel);
+    if !left_out.is_empty() {
+        let name = panel["name"].as_str().unwrap_or("");
+        log::warn!("no room on this MFD for these buttons of {name}: {}", left_out.join(", "));
+    }
+    apply(&panel, cfg);
+    left_out.len()
+}
+
 /// The app's settings with the saved panel in them.
 pub fn load_settings(store: &Store, write: bool) -> std::io::Result<Json> {
     let mut cfg = config::load_config_in(&store.folder, false)?;
@@ -1947,6 +2027,30 @@ mod tests {
             [focus_for(0, 3), focus_for(1, 3), focus_for(2, 3), focus_for(3, 4)],
             ["flight", "systems", "combat", "general"]
         );
+    }
+
+    #[test]
+    fn an_mfd_without_black_buttons_gets_every_button_it_has_room_for() {
+        let count = |p: &Json| p["buttons"].as_object().unwrap().len();
+        for id in ["fly", "ship", "fight"] {
+            let p = ready_made(id).unwrap();
+            let (green, left_out) = on_green(&p);
+            assert!(left_out.is_empty(), "{id}");
+            assert_eq!(count(&green), count(&p), "{id}");
+            assert_eq!(clean(&green).unwrap(), green, "{id} isn't clean");
+            assert!(green["buttons"].as_object().unwrap().keys().all(|k| !k.starts_with('i')), "{id}");
+        }
+        let (ship, _) = on_green(&ready_made("ship").unwrap());
+        let at = |id: &str| ship["buttons"][id]["preset"].as_str().unwrap_or("").to_string();
+        assert_eq!([at("8"), at("9"), at("10")], ["thrusters_up", "thrusters", "thrusters_down"]);
+        assert_eq!([at("4"), at("5"), at("16")], ["doors", "port_lock", "repair"]);
+        // MIXED has more than there's room for: the ones left out are counted, and nothing is put on MENU
+        let mixed = ready_made("mixed").unwrap();
+        let (green, left_out) = on_green(&mixed);
+        assert_eq!(count(&green) + left_out.len(), count(&mixed));
+        assert_eq!(count(&green), 19);
+        assert!(!left_out.is_empty() && green["buttons"]["18"].is_null());
+        assert_eq!(clean(&green).unwrap(), green);
     }
 
     #[test]

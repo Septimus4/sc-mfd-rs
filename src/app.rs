@@ -41,7 +41,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-pub const HELD_ACTIONS: [&str; 4] = ["power_off", "profile_1", "profile_2", "profile_3"];
+pub const HELD_ACTIONS: [&str; 6] = ["power_off", "profile_1", "profile_2", "profile_3", "mode_day", "mode_ngt"];
 const NO_SCREEN_NOTICE_S: f64 = 5.0;
 const NO_SCREEN_NOTICE: (&str, &str) = (
     "The MFD's screen isn't connected",
@@ -272,7 +272,7 @@ impl App {
         if let Some(b) = &mut book {
             let id = b.at(&profile.to_string());
             let p = b.panel(&id).cloned().unwrap_or_else(|| json!({}));
-            panel::apply(&p, &mut cfg);
+            panel::apply_for(&p, &mut cfg);
             panel_id = Some(id);
             panel_used = Some(p);
         }
@@ -392,6 +392,7 @@ impl App {
             panel_id,
             panel_used,
             panel_guard: -1.0,
+            left_out: 0,
             style,
             window_mode: args.window,
             running: true,
@@ -626,6 +627,7 @@ impl App {
     }
 
     fn set_panel(&mut self, w: i32, h: i32, hidden_area: bool) {
+        config::fit_screen(&mut self.c.cfg, w, h);
         self.c.panel_size = (w, h);
         self.c.show_hidden_area = hidden_area;
         self.panel = Surface::new(w, h);
@@ -992,7 +994,11 @@ impl App {
         let pos = self.c.profile.to_string();
         let name = self.c.panel_used.as_ref().and_then(|p| p["name"].as_str()).unwrap_or("").to_string();
         let place = self.c.book.as_ref().and_then(|b| b.place(&pos));
-        self.c.popup_text(&panel_popup(&pos, &name, place), 1.5);
+        let mut text = panel_popup(&pos, &name, place);
+        if self.c.left_out > 0 {
+            text += &format!("\nNO ROOM FOR {}", self.c.left_out);
+        }
+        self.c.popup_text(&text, 1.5);
     }
 
     /// Open any of your panels, from a button or MENU.
@@ -1132,7 +1138,13 @@ impl App {
 
     /// Use a changed panel straight away.
     pub fn use_panel(&mut self, panel: &Json) {
-        panel::apply(panel, &mut self.c.cfg);
+        self.c.left_out = if self.c.args.editor {
+            // the editor shows a panel as it's saved
+            panel::apply(panel, &mut self.c.cfg);
+            0
+        } else {
+            panel::apply_for(panel, &mut self.c.cfg)
+        };
         self.recolor();
         self.c.style = styles::clean(&panel["style"]);
         self.pages.ship.reload(&mut self.c);
@@ -1350,7 +1362,7 @@ impl App {
             return false;
         }
         let act = act.unwrap_or("");
-        !act.starts_with("profile_") && act != "power_off"
+        !HELD_ACTIONS.contains(&act)
     }
 
     fn tray_menu(&self) -> Vec<Item> {
@@ -2055,6 +2067,7 @@ impl App {
             HwEvent::Connected | HwEvent::Disconnected => {
                 self.c.held.clear();
                 if *e == HwEvent::Connected {
+                    self.fit_mfd();
                     if let Some(l) = &self.c.mfd_lights {
                         l.refresh();
                     }
@@ -2151,6 +2164,21 @@ impl App {
         }
     }
 
+    /// The MFD that's plugged in may be another model than last time: its own buttons, unless you've mapped them.
+    fn fit_mfd(&mut self) {
+        let Some(model) = self.c.hw.mfd.as_ref().and_then(|m| m.model()) else { return };
+        if !config::fit_buttons(&mut self.c.cfg, model) {
+            return;
+        }
+        log::info!("  this MFD's own buttons are used ({model:?})");
+        self.c.save_config();
+        self.c.hw.use_cfg(&self.c.cfg);
+        // the panel goes on the buttons this one has
+        if let Some(panel) = self.c.panel_used.clone() {
+            self.use_panel(&panel);
+        }
+    }
+
     /// What one of the MFD's other controls does instead of its usual job, if you've given it one in the editor.
     fn own_job(&self, act: &str) -> Option<Json> {
         if self.c.mirroring || self.c.page != PageId::Ship {
@@ -2227,6 +2255,12 @@ impl App {
                 if !quiet {
                     self.c.popup_text(if night { "NIGHT" } else { "DAY" }, 1.0);
                 }
+            }
+        } else if act == "profile_next" || act == "profile_prev" {
+            // an MFD without the position switch goes round the three positions with one of its own controls
+            if down {
+                let by = if act == "profile_next" { 0 } else { 1 };
+                self.set_profile((self.c.profile + by) % 3 + 1, quiet);
             }
         } else if let Some(n) = act.strip_prefix("profile_") {
             if down {
@@ -2432,8 +2466,10 @@ impl App {
         // the button lights go to the same MFD as the buttons (only when it's the MFD itself, by its USB ids, never a
         // controller that's merely named like one)
         if let (Some(l), Some(m)) = (&self.c.mfd_lights, &self.c.hw.mfd) {
-            if crate::hw::role_of(m.vid, m.pid).is_some() {
-                l.use_path(&m.path);
+            match m.model() {
+                Some(config::Model::CarrierAce) => l.use_path(&m.path),
+                Some(_) => l.leave_alone(),
+                None => {}
             }
         }
         self.update_power();
@@ -3273,6 +3309,38 @@ mod bench {
         app.shutdown();
     }
 
+    /// A FMP18 display in place of a CarrierAce MFD: its own buttons, the panels on its green ones, and its position
+    /// button. Its NIGHT/DAY knob is always on one of them, which must not hold the panels up.
+    #[test]
+    fn a_ddi_brings_its_own_buttons() {
+        let args = Args { snapshot: Some("test".into()), ..Default::default() };
+        let mut app =
+            App::new(args, config::with_defaults(&json!({})), Some(Box::new(crate::keys::Recorder::default())), None);
+        app.start();
+        app.c.cfg["controls"]["mapped"] = json!(true);
+        let ship = crate::panel::ready_made("ship").unwrap();
+        app.use_panel(&ship);
+        app.c.panel_used = Some(ship);
+        assert!(app.c.cfg["sc_keys"]["buttons"]["i1"].is_object());
+        let ddi = crate::hw::Mfd { vid: crate::hw::MOZA, pid: crate::hw::DDI, buttons: 29, ..Default::default() };
+        app.c.hw.mfd = Some(ddi);
+        app.handle_input(&HwEvent::Connected);
+        assert_eq!(app.c.hw.button_action(9).as_deref(), Some("osb16"));
+        let buttons = &app.c.cfg["sc_keys"]["buttons"];
+        assert!(buttons["i1"].is_null());
+        assert_eq!(buttons["12"]["preset"], json!("shields"));
+        app.goto(PageId::Ship, true);
+        let was = app.c.profile;
+        app.handle_input(&HwEvent::Button(28, true));
+        app.handle_input(&HwEvent::Button(28, false));
+        assert_eq!(app.c.profile, was % 3 + 1);
+        app.handle_input(&HwEvent::Button(21, true));
+        assert!(app.c.night && app.c.held.iter().all(|a| HELD_ACTIONS.contains(&a.as_str())));
+        app.handle_input(&HwEvent::Button(20, true));
+        assert!(app.c.off_switch);
+        app.shutdown();
+    }
+
     /// Dimming part of a row gives what dimming the whole screen through a mask does, wherever the boxes overlap.
     #[test]
     fn dimmer_places_are_the_same_as_with_a_mask() {
@@ -3602,6 +3670,32 @@ mod bench {
             app.render();
             let (x, y, s) = app.c.viewport();
             std::fs::write(out.join(format!("{name}.png")), app.panel.sub(Rect::new(x, y, s, s)).png()).unwrap();
+        }
+    }
+
+    /// The same on a FMP18 display: cargo test --release square_screens -- --ignored
+    #[test]
+    #[ignore]
+    fn square_screens() {
+        let out = std::path::PathBuf::from(std::env::var("SCMFD_SCREENS").unwrap_or("target/screens".into()));
+        std::fs::create_dir_all(&out).unwrap();
+        let args = Args { snapshot: Some("screens".into()), ..Default::default() };
+        let mut app =
+            App::new(args, config::with_defaults(&json!({})), Some(Box::new(crate::keys::Recorder::default())), None);
+        app.start();
+        app.set_panel(800, 800, false);
+        app.spare = Surface::new(800, 800);
+        config::fit_buttons(&mut app.c.cfg, config::Model::Ddi);
+        for (name, panel, before, after, wait) in scenes() {
+            go_through(&mut app, panel, before, after, wait);
+            app.render();
+            std::fs::write(out.join(format!("ddi-{name}.png")), app.panel.png()).unwrap();
+        }
+        for (page, name) in [(PageId::Cal, "cal"), (PageId::Menu, "menu"), (PageId::Map, "map")] {
+            app.goto(page, false);
+            app.update(0.1);
+            app.render();
+            std::fs::write(out.join(format!("ddi-{name}.png")), app.panel.png()).unwrap();
         }
     }
 

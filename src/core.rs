@@ -181,6 +181,8 @@ pub struct Core {
     pub panel_id: Option<String>,
     pub panel_used: Option<Json>,
     pub panel_guard: f64,
+    /// how many of the panel's buttons this MFD has no room for
+    pub left_out: usize,
     pub style: Json,
     pub window_mode: bool,
     pub running: bool,

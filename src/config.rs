@@ -91,6 +91,100 @@ pub fn defaults() -> &'static Json {
     })
 }
 
+/// The MFDs whose screen and buttons are known, each with settings of its own.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Model {
+    /// WINCTRL's CarrierAce MFD: the settings in defaults()
+    CarrierAce,
+    /// the left and right displays of MOZA's FMP18
+    Ddi,
+    /// the FMP18's centre display
+    Ampcd,
+}
+
+const MODELS: [Model; 3] = [Model::CarrierAce, Model::Ddi, Model::Ampcd];
+
+/// What each of a model's buttons does. The FMP18's button numbers come from one user's setup, as JoystickProfiler2
+/// lists them, and haven't been checked on the panels themselves.
+fn buttons_of(model: Model) -> Json {
+    let more: &[(u32, &str)] = match model {
+        Model::CarrierAce => return defaults()["controls"]["buttons"].clone(),
+        // the OFF / NIGHT / DAY knob, BRT, and CONT, which does the work of the SYM rocker and the position switch
+        // that a DDI doesn't have. 28 may be BRT's push, but nobody has said so.
+        Model::Ddi => &[
+            (21, "power_off"),
+            (22, "mode_ngt"),
+            (23, "mode_day"),
+            (24, "brt_down"),
+            (25, "brt_up"),
+            (26, "sym_up"),
+            (27, "sym_down"),
+            (29, "profile_next"),
+        ],
+        // its OFF / BRT knob is an axis. GAIN does the work of the position switch.
+        Model::Ampcd => &[
+            (21, "mode_ngt"),
+            (22, "mode_day"),
+            (23, "sym_down"),
+            (24, "sym_up"),
+            (25, "profile_prev"),
+            (26, "profile_next"),
+            (27, "cont_down"),
+            (28, "cont_up"),
+        ],
+    };
+    // 1 to 5 go down the left side, 6 to 10 along the bottom, 11 to 15 up the right side, 16 to 20 back along the top
+    let mut out = Obj::new();
+    for b in 1..=20 {
+        out.insert(b.to_string(), json!(format!("osb{}", if b <= 5 { b } else { 26 - b })));
+    }
+    for (b, act) in more {
+        out.insert(b.to_string(), json!(act));
+    }
+    Value::Object(out)
+}
+
+/// Settings still as another model came with them become this model's. Anything you've mapped yourself stays.
+pub fn fit_buttons(cfg: &mut Json, model: Model) -> bool {
+    let now = &cfg["controls"]["buttons"];
+    if !MODELS.iter().any(|m| *m != model && *now == buttons_of(*m)) {
+        return false;
+    }
+    cfg["controls"]["buttons"] = buttons_of(model);
+    true
+}
+
+/// (display.viewport, osb.row, osb.col) for a tall screen (the CarrierAce MFD's 768x1024) or a square one (the
+/// FMP18's 800x800, measured on MOZA's own picture of it).
+pub fn placing(square: bool) -> [Json; 3] {
+    if square {
+        return [json!([0, 0, 800]), json!([0.19, 0.81]), json!([0.215, 0.838])];
+    }
+    let d = defaults();
+    [d["display"]["viewport"].clone(), d["osb"]["row"].clone(), d["osb"]["col"].clone()]
+}
+
+/// The same for where the picture goes: only while it's still where the other kind of screen has it.
+pub fn fit_screen(cfg: &mut Json, w: i32, h: i32) -> bool {
+    let square = w == h;
+    let now = [&cfg["display"]["viewport"], &cfg["osb"]["row"], &cfg["osb"]["col"]];
+    if placing(!square).iter().zip(now).any(|(other, is)| other != is) {
+        return false;
+    }
+    let [viewport, row, col] = placing(square);
+    cfg["display"]["viewport"] = viewport;
+    cfg["osb"]["row"] = row;
+    cfg["osb"]["col"] = col;
+    true
+}
+
+/// Has this MFD green buttons only, with none between them?
+pub fn green_only(cfg: &Json) -> bool {
+    let Some(b) = cfg["controls"]["buttons"].as_object() else { return false };
+    let any = |what: &str| b.values().any(|v| v.as_str().is_some_and(|a| a.starts_with(what)));
+    any("osb") && !any("inner")
+}
+
 /// Is this the kind of thing this setting holds? Only the kind is checked.
 fn fits(default: &Json, value: &Json) -> bool {
     match default {
@@ -294,6 +388,38 @@ mod tests {
         assert_eq!(cfg["display"]["monitor"], json!(2));
         assert_eq!(cfg["osb"]["row"], json!([0.1752, 0.83]));
         assert_eq!(cfg["extra"], json!(5));
+    }
+
+    #[test]
+    fn a_known_mfd_brings_its_own_settings() {
+        let mut cfg = with_defaults(&json!({}));
+        assert!(!green_only(&cfg));
+        assert!(!fit_buttons(&mut cfg, Model::CarrierAce) && !fit_screen(&mut cfg, 768, 1024));
+        assert!(fit_buttons(&mut cfg, Model::Ddi) && fit_screen(&mut cfg, 800, 800));
+        assert!(green_only(&cfg));
+        let act = |cfg: &Json, b: &str| cfg["controls"]["buttons"][b].as_str().unwrap_or("").to_string();
+        // the corners: down the left side, along the bottom, up the right side, back along the top
+        let corners = ["1", "5", "6", "10", "11", "15", "16", "20"].map(|b| act(&cfg, b));
+        assert_eq!(corners, ["osb1", "osb5", "osb20", "osb16", "osb15", "osb11", "osb10", "osb6"]);
+        // every green button exactly once
+        let mut greens: Vec<String> = (1..=20).map(|b| act(&cfg, &b.to_string())).collect();
+        greens.sort();
+        greens.dedup();
+        assert_eq!(greens.len(), 20);
+        assert_eq!(cfg["display"]["viewport"], json!([0, 0, 800]));
+        // from one display to the other, and back to a CarrierAce MFD
+        assert!(fit_buttons(&mut cfg, Model::Ampcd));
+        assert_eq!(act(&cfg, "26"), "profile_next");
+        assert!(fit_buttons(&mut cfg, Model::CarrierAce) && fit_screen(&mut cfg, 768, 1024));
+        assert_eq!(cfg, with_defaults(&json!({})));
+    }
+
+    #[test]
+    fn your_own_mapping_and_calibration_stay() {
+        let mut cfg = with_defaults(&json!({"controls": {"buttons": {"1": "osb5"}}, "osb": {"row": [0.2, 0.8]}}));
+        let was = cfg.clone();
+        assert!(!fit_buttons(&mut cfg, Model::Ddi) && !fit_screen(&mut cfg, 800, 800));
+        assert_eq!(cfg, was);
     }
 
     #[test]

@@ -67,9 +67,10 @@ pub fn list_monitors() -> Vec<Monitor> {
     mons
 }
 
-/// True for a screen that can be the MFD's: its exact size, and never the main monitor.
+/// True for a screen that can be the MFD's: its exact size (a CarrierAce MFD's, or the square one of a MOZA FMP18
+/// display), and never the main monitor.
 pub fn is_mfd_size(m: &Monitor) -> bool {
-    matches!((m.w, m.h), (768, 1024) | (1024, 768)) && !m.primary
+    matches!((m.w, m.h), (768, 1024) | (1024, 768) | (800, 800)) && !m.primary
 }
 
 /// Every screen that can be an MFD's, left to right, then top to bottom: "auto" gives MFD n the nth of these.

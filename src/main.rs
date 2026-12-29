@@ -1,5 +1,5 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
-// SC MFD (Rust): a Star Citizen display for the WINCTRL CarrierAce MFD.
+// SC MFD (Rust): a Star Citizen display for the WINCTRL CarrierAce MFD and the MOZA FMP18.
 // Copyright (C) 2026 the SC MFD (Rust) authors. Parts are under the MIT License: see THIRD-PARTY-NOTICES.md.
 //
 // This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
@@ -47,6 +47,7 @@ mod logger;
 mod mcdu;
 mod mcdu_pages;
 mod mirror;
+mod moza;
 mod net;
 mod pages;
 mod panel;
@@ -85,7 +86,7 @@ const ALREADY_RUNNING: i32 = 3;
 
 const HELP: &str = "usage: SC-MFD [options]
 
-Star Citizen display for the WINCTRL CarrierAce MFD
+Star Citizen display for the WINCTRL CarrierAce MFD and the MOZA FMP18
 
 options:
   --window       run in a normal window on the main monitor (testing)
@@ -120,7 +121,7 @@ fn station_folder(n: usize) -> std::path::PathBuf {
     }
 }
 
-/// Give each MFD that hasn't been told which CarrierAce MFD it is (no device.path, role or index) a role of its own:
+/// Give each MFD that hasn't been told which one it is (no device.path, role or index) a role of its own:
 /// the ones plugged in now first, left to right, then the ones that aren't. The role is written into that MFD's
 /// config.json, so the pairing stays the same next time even if an MFD is unplugged.
 fn give_roles(setups: &mut [(usize, panel::Store, Json)]) {
@@ -130,8 +131,7 @@ fn give_roles(setups: &mut [(usize, panel::Store, Json)]) {
     let taken: Vec<&'static str> =
         setups.iter().filter_map(|(_, _, c)| c["device"]["role"].as_str().and_then(hw::parse_role)).collect();
     let Some(device) = setups.iter().map(|(_, _, c)| c["device"].clone()).find(|d| family(d)) else { return };
-    let mut pool: Vec<&'static str> =
-        hw::mfd_controllers(&device).iter().filter_map(|c| hw::role_of(c.vid, c.pid)).collect();
+    let mut pool: Vec<&'static str> = hw::mfd_controllers(&device).iter().filter_map(|(_, r)| *r).collect();
     pool.extend(hw::MFD_FAMILY.iter().map(|(_, r)| *r));
     let mut pool = pool
         .into_iter()
@@ -157,8 +157,8 @@ fn give_roles(setups: &mut [(usize, panel::Store, Json)]) {
         }
         user["device"]["role"] = Json::String(role.into());
         match util::write_json(&path, &user) {
-            Ok(()) => log::info!("MFD {} is the CarrierAce MFD {role} (saved in its config.json)", *n + 1),
-            Err(e) => log::warn!("MFD {} is the CarrierAce MFD {role}, but that couldn't be saved: {e}", *n + 1),
+            Ok(()) => log::info!("MFD {} is the {role} one (saved in its config.json)", *n + 1),
+            Err(e) => log::warn!("MFD {} is the {role} one, but that couldn't be saved: {e}", *n + 1),
         }
     }
 }
@@ -256,12 +256,8 @@ fn list_devices() {
     let device = serde_json::json!({"vid": "4098", "pid": "BEE0"});
     println!("MFD controllers (device.index, device.role, device.path):");
     let mfds = hw::mfd_controllers(&device);
-    for (i, c) in mfds.iter().enumerate() {
-        println!(
-            "   {i}  {}  {}",
-            hw::role_of(c.vid, c.pid).map(|r| format!("MFD {r}")).unwrap_or_else(|| "     ".into()),
-            c.path
-        );
+    for (i, (c, role)) in mfds.iter().enumerate() {
+        println!("   {i}  {}  {}", role.map(|r| format!("MFD {r}")).unwrap_or_else(|| "     ".into()), c.path);
     }
     if mfds.is_empty() {
         println!("   (none)");
@@ -400,7 +396,7 @@ fn run_app(args: Args) -> i32 {
             app.shutdown();
             return code;
         }
-        // every MFD's settings first, so each can be given its own CarrierAce MFD before any of them starts
+        // every MFD's settings first, so each can be given its own MFD before any of them starts
         let mut setups: Vec<(usize, panel::Store, Json)> = vec![(0, store, cfg)];
         for n in 1..count {
             let folder = station_folder(n);

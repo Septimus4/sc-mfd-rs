@@ -1,5 +1,6 @@
 //! MFD hardware input: finds the MFD among game controllers and turns its reports into simple events. Button/axis
 //! numbers in config.json are 1-based (as Windows shows them); events here are 0-based.
+use crate::config::Model;
 use crate::hid;
 use crate::util::{self, Json};
 use std::collections::BTreeSet;
@@ -56,14 +57,37 @@ pub struct Mfd {
     pub axes: usize,
     /// its HID path, which tells one MFD from another (and is where its button lights are sent)
     pub path: String,
+    /// its knob for the screen's brightness, if that's an axis (0-based)
+    pub knob: Option<usize>,
+}
+
+impl Mfd {
+    pub fn model(&self) -> Option<Model> {
+        model_of(self.vid, self.pid)
+    }
 }
 
 pub const WINCTRL: u16 = 0x4098;
+pub const MOZA: u16 = 0x346E;
+/// The FMP18's displays. The left and right one are the same to Windows. Its front panel (0x1300) has no screen.
+pub const DDI: u16 = 0x1301;
+pub const AMPCD: u16 = 0x1302;
+/// the HID usage of the AMPCD's OFF / BRT knob (Rx)
+const RX: u16 = 0x33;
 
 /// The CarrierAce MFD comes as a left, a centre and a right part: the same buttons, screen and lights, told apart only
 /// by their USB product id. They're counted in this order, so with all three MFD 1 is the left one, MFD 2 the
 /// centre and MFD 3 the right, which is also the order "auto" gives their screens (left to right).
 pub const MFD_FAMILY: [(u16, &str); 3] = [(0xBEE1, "L"), (0xBEE0, "C"), (0xBEE2, "R")];
+
+/// Which of the MFDs this app knows this is, or None.
+pub fn model_of(vid: u16, pid: u16) -> Option<Model> {
+    match (vid, pid) {
+        (MOZA, DDI) => Some(Model::Ddi),
+        (MOZA, AMPCD) => Some(Model::Ampcd),
+        _ => role_of(vid, pid).map(|_| Model::CarrierAce),
+    }
+}
 
 /// L, C or R for a CarrierAce MFD, else None.
 pub fn role_of(vid: u16, pid: u16) -> Option<&'static str> {
@@ -83,22 +107,39 @@ pub fn parse_role(s: &str) -> Option<&'static str> {
     }
 }
 
-/// Does this controller count as the MFD? Its USB ids are the ones in the settings, or, when those are a
-/// CarrierAce MFD's, any of the three parts.
+/// Does this controller count as the MFD? Its USB ids are the ones in the settings, or, when those are a known MFD's
+/// (as they are unless you've changed them), any known MFD's.
 pub fn is_mfd(device: &Json, vid: u16, pid: u16) -> bool {
     match want_ids(device) {
         Some(w) if w == (vid, pid) => true,
-        Some((wv, wp)) => role_of(wv, wp).is_some() && role_of(vid, pid).is_some(),
+        Some((wv, wp)) => model_of(wv, wp).is_some() && model_of(vid, pid).is_some(),
         None => false,
     }
 }
 
-/// The order MFDs are counted in: left, centre, right, then anything else, then by path.
-fn mfd_order(a: &hid::Info, b: &hid::Info) -> std::cmp::Ordering {
-    let rank = |c: &hid::Info| {
-        MFD_FAMILY.iter().position(|(p, _)| c.vid == WINCTRL && *p == c.pid).unwrap_or(MFD_FAMILY.len())
-    };
-    (rank(a), a.path.to_lowercase()).cmp(&(rank(b), b.path.to_lowercase()))
+/// The MFDs in the order they're counted in, each with its role: left, centre, right, then anything else, by path.
+/// A FMP18's left and right displays can't be told apart, so the first by path is taken for the left one.
+pub fn in_order<'a>(found: &[&'a hid::Info]) -> Vec<(&'a hid::Info, Option<&'static str>)> {
+    let mut v = found.to_vec();
+    v.sort_by_key(|c| c.path.to_lowercase());
+    let mut sides = ["L", "R"].into_iter();
+    let mut centre = Some("C");
+    let mut out: Vec<_> = v
+        .into_iter()
+        .map(|c| {
+            let role = match model_of(c.vid, c.pid) {
+                Some(Model::Ddi) => sides.next(),
+                Some(Model::Ampcd) => centre.take(),
+                _ => role_of(c.vid, c.pid),
+            };
+            (c, role)
+        })
+        .collect();
+    out.sort_by_key(|(c, role)| {
+        let place = MFD_FAMILY.iter().position(|(_, r)| Some(*r) == *role).unwrap_or(MFD_FAMILY.len());
+        (role.is_none(), c.vid != WINCTRL, place)
+    });
+    out
 }
 
 /// Which controller a station uses when there are several MFDs: `device.path` (exact) wins, then `device.role` (L, C
@@ -124,12 +165,12 @@ impl Pick {
         if let Some(p) = &self.path {
             return exact.iter().find(|c| c.path.eq_ignore_ascii_case(p)).copied();
         }
-        let mut sorted = exact.to_vec();
-        sorted.sort_by(|a, b| mfd_order(a, b));
-        if let Some(r) = self.role {
-            return sorted.into_iter().find(|c| role_of(c.vid, c.pid) == Some(r));
+        let mut sorted = in_order(exact).into_iter();
+        match self.role {
+            Some(r) => sorted.find(|(_, role)| *role == Some(r)),
+            None => sorted.nth(self.index),
         }
-        sorted.get(self.index).copied()
+        .map(|(c, _)| c)
     }
 
     /// Only the first MFD falls back to a controller that's merely named like one.
@@ -138,11 +179,19 @@ impl Pick {
     }
 }
 
-/// Every controller that's an MFD by its USB ids, in the order `device.index` counts them.
-pub fn mfd_controllers(device: &Json) -> Vec<hid::Info> {
-    let mut v: Vec<hid::Info> = hid::controllers().into_iter().filter(|c| is_mfd(device, c.vid, c.pid)).collect();
-    v.sort_by(mfd_order);
-    v
+/// Every controller that's an MFD by its USB ids, in the order `device.index` counts them, with its role.
+pub fn mfd_controllers(device: &Json) -> Vec<(hid::Info, Option<&'static str>)> {
+    let found: Vec<hid::Info> = hid::controllers().into_iter().filter(|c| is_mfd(device, c.vid, c.pid)).collect();
+    let order: Vec<(String, Option<&'static str>)> =
+        in_order(&found.iter().collect::<Vec<_>>()).into_iter().map(|(c, r)| (c.path.clone(), r)).collect();
+    let mut found = found;
+    order
+        .into_iter()
+        .filter_map(|(path, r)| {
+            let at = found.iter().position(|c| c.path == path)?;
+            Some((found.swap_remove(at), r))
+        })
+        .collect()
 }
 
 pub struct InputManager {
@@ -293,12 +342,12 @@ impl InputManager {
         self.buttons_cfg.get((b + 1).to_string()).and_then(|v| v.as_str()).map(String::from)
     }
 
-    /// What an axis does. With none mapped at all (config.json "controls"."axes" empty), the MFD's first axis is its
-    /// BRT knob (the CarrierAce MFD has that one axis), and it sets the screen's brightness, as on the F/A-18's DDI.
+    /// What an axis does. With none mapped at all (config.json "controls"."axes" empty), the MFD's BRT knob (Mfd::knob)
+    /// sets the screen's brightness, as on the F/A-18's DDI.
     pub fn axis_mapping(&self, a: usize) -> Option<Json> {
         let none_mapped = self.axes_cfg.as_object().map(|o| o.is_empty()).unwrap_or(true);
         if none_mapped {
-            return (a == 0 && self.mfd.as_ref().is_some_and(|m| m.axes > 0))
+            return (self.mfd.as_ref().is_some_and(|m| m.knob == Some(a)))
                 .then(|| serde_json::json!({"action": "brightness"}));
         }
         self.axes_cfg.get((a + 1).to_string()).cloned()
@@ -364,10 +413,10 @@ fn watch(device: Json, mut pick: Pick, station: usize, tx: Sender<Raw>, stop: Ar
             seen.retain(|p| found.iter().any(|c| &c.path == p));
             let mfds: Vec<&hid::Info> = found.iter().filter(|c| is_mfd(&device, c.vid, c.pid)).collect();
             let exact = pick.choose(&mfds);
-            // never another station's CarrierAce MFD: those are only ever chosen by their USB ids
+            // never another station's MFD: the known ones are only ever chosen by their USB ids
             let named = found
                 .iter()
-                .filter(|c| role_of(c.vid, c.pid).is_none())
+                .filter(|c| model_of(c.vid, c.pid).is_none())
                 .find(|c| names.iter().any(|n| c.name.to_uppercase().contains(n)));
             let chosen = match (exact, alive.load(Ordering::SeqCst)) {
                 (Some(e), true) if !exact_now => {
@@ -386,17 +435,27 @@ fn watch(device: Json, mut pick: Pick, station: usize, tx: Sender<Raw>, stop: Ar
                 if let Some(reader) = hid::Reader::open(&path) {
                     let c = found.iter().find(|c| c.path == path);
                     let role = c.and_then(|c| role_of(c.vid, c.pid));
+                    let model = c.and_then(|c| model_of(c.vid, c.pid));
                     log::info!(
                         "MFD {} found: {} buttons, {} axes{} ({})",
                         station + 1,
                         reader.buttons,
                         reader.axes(),
-                        role.map(|r| format!(", CarrierAce MFD {r}")).unwrap_or_default(),
+                        match (model, role) {
+                            (Some(Model::Ddi), _) => ", MOZA DDI".into(),
+                            (Some(Model::Ampcd), _) => ", MOZA AMPCD".into(),
+                            (_, Some(r)) => format!(", CarrierAce MFD {r}"),
+                            _ => String::new(),
+                        },
                         path
                     );
                     // from now on this station keeps to that MFD, so unplugging another one can't move it
                     if pick.path.is_none() && pick.role.is_none() && role.is_some() {
                         pick.role = role;
+                    }
+                    // a DDI's role is only its place among those plugged in, so its own path says which one it is
+                    if pick.path.is_none() && matches!(model, Some(Model::Ddi | Model::Ampcd)) {
+                        pick.path = Some(path.clone());
                     }
                     exact_now = exact;
                     current.store(reader.handle as isize, Ordering::SeqCst);
@@ -408,6 +467,12 @@ fn watch(device: Json, mut pick: Pick, station: usize, tx: Sender<Raw>, stop: Ar
                         buttons: reader.buttons,
                         axes: reader.axes(),
                         path: path.clone(),
+                        // a DDI has no such axis (its BRT knob clicks); one that reads zero must not turn its screen off
+                        knob: match model {
+                            Some(Model::Ddi) => None,
+                            Some(Model::Ampcd) => reader.axis_of(RX),
+                            _ => (reader.axes() > 0).then_some(0),
+                        },
                     };
                     let _ = tx.send(Raw::Attached { exact, info });
                     let (tx2, alive2) = (tx.clone(), alive.clone());
@@ -449,6 +514,25 @@ mod tests {
 
     fn info(path: &str) -> hid::Info {
         hid::Info { path: path.into(), vid: 0x4098, pid: 0xBEE0, name: "MFD".into(), usage_page: 1, usage: 4 }
+    }
+
+    #[test]
+    fn the_fmp18s_displays_are_left_centre_and_right() {
+        let of = |path: &str, pid| hid::Info { vid: MOZA, pid, ..info(path) };
+        let (right, centre, left) = (of("3", DDI), of("2", AMPCD), of("1", DDI));
+        let all = vec![&right, &centre, &left];
+        let roles: Vec<_> = in_order(&all).into_iter().map(|(c, r)| (c.path.as_str(), r)).collect();
+        assert_eq!(roles, [("1", Some("L")), ("2", Some("C")), ("3", Some("R"))]);
+        let pick = |cfg: serde_json::Value| Pick::from_cfg(&cfg, 0).choose(&all).map(|i| i.path.clone());
+        assert_eq!(pick(json!({"role": "R"})), Some("3".into()));
+        assert_eq!(pick(json!({"index": 1})), Some("2".into()));
+        // the usual settings, which name a CarrierAce MFD, find them too, but not the front panel
+        let device = json!({"vid": "4098", "pid": "BEE0"});
+        assert!(is_mfd(&device, MOZA, DDI) && is_mfd(&device, MOZA, AMPCD) && !is_mfd(&device, MOZA, 0x1300));
+        // CarrierAce MFDs are counted first
+        let ours = info("9");
+        let first = in_order(&[&left, &ours])[0].0.path.clone();
+        assert_eq!(first, "9");
     }
 
     #[test]

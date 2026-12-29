@@ -1,7 +1,7 @@
 # Hardware
 
-The WinWing (WINCTRL) panels SC MFD drives, how it finds them, and what it sends them. All of them use USB vendor id
-`0x4098`.
+The panels SC MFD drives, how it finds them, and what it sends them. The WinWing (WINCTRL) ones all use USB vendor id
+`0x4098`; MOZA's, `0x346E`, are [further down](#moza-panels).
 
 ## Devices
 
@@ -33,10 +33,13 @@ fixed list, checked in code just before anything is written:
 | ECAM | the lamp command |
 | FCU + EFIS | the lamp command, to the FCU, EFIS-L and EFIS-R parts only, and the glass data and commit reports (`0xF0`, in the two fixed shapes) |
 
+| MOZA FMP18 | nothing: neither its lights nor its screens' own settings |
+| MOZA MA3F, MB7F | the handshake; answers on the three connections the panel opens (settings, text, a token it wants back); four settings (the time, the protocol's version, the screen's brightness, whose pages it shows); three light commands (a group's mode, a group's brightness, one lamp) and the two that read the first of these back |
+
 Anything else is refused and logged (`refused to send ...`). The tests check these guards: `hid::tests`,
 `mcdu::tests::only_lamps_and_screen_reports_go_out`, `ufc::tests::only_lamps_and_the_glass_are_built`,
-`ecam::tests::only_lamp_commands_are_built`, `fcu::tests::only_lamps_and_the_glass_go_out`. The protocol
-notes, and where they came from, are in [DESIGN.md](DESIGN.md) (section 4) and
+`ecam::tests::only_lamp_commands_are_built`, `fcu::tests::only_lamps_and_the_glass_go_out`,
+`moza::tests::only_listed_commands_may_go_out`. The protocol notes, and where they came from, are in [DESIGN.md](DESIGN.md) (section 4) and
 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).
 
 ## UFC 2 and HUD buttons
@@ -131,6 +134,47 @@ and buttons send keybinds. Each EFIS shows a number of its own (quantum fuel, hy
 The ECAM's lamps make a caution panel (ENG, ELEC, FUEL, HYD... lit when that system warns) and its keys send keybinds
 or change MCDU pages. The PTO 2's gear handle lamp follows the gear in transit, its flags the gear and flaps states,
 MASTER CAUTION the cautions. Each gets a face on the editor's Cockpit tab, like the others.
+
+## MOZA panels
+
+**Written from notes, and not tried on a real panel.** The tests run the MA3F's and MB7F's protocol against a made-up
+panel built from the same notes, so they show that the code follows the notes, not that a real panel agrees.
+
+| Panel | USB product id | How it's used |
+|---|---|---|
+| FMP18 left and right DDI | `1301`, both | an 800x800 monitor; a game controller |
+| FMP18 AMPCD | `1302` | an 800x800 monitor; a game controller |
+| FMP18 front panel | `1300` | not used |
+| MA3F (Airbus MCDU) | `1305` | a USB serial port for its screen, lamps and lights; a game controller for its keys |
+| MB7F (Boeing CDU) | `1306` | as the MA3F |
+
+**The FMP18's buttons**, as [JoystickProfiler2](https://github.com/Holdi601/JoystickProfiler2) lists them from one
+user's setup:
+
+| Buttons | DDI | AMPCD |
+|---|---|---|
+| 1-5 | left side, going down | the same |
+| 6-10 | bottom, left to right | the same |
+| 11-15 | right side, going up | the same |
+| 16-20 | top, right to left | the same |
+| 21, 22, 23 | knob: OFF, NIGHT, DAY | NGT, DAY, SYM down |
+| 24, 25 | BRT left, right | SYM up, GAIN down |
+| 26, 27 | CONT left, right | GAIN up, CONT down |
+| 28 | (perhaps BRT pushed) | CONT up |
+| 29 | CONT pushed | |
+
+The AMPCD's OFF / BRT knob is the axis Rx. Where the labels go was measured on MOZA's own picture of a DDI.
+
+**The MA3F and MB7F** draw text themselves, in 24 columns and 14 rows, from fonts of their own. The port runs at
+2,000,000 baud with DTR on. What goes over it is described at the top of `src/moza.rs`; it's ported from
+[MobiFlight](https://github.com/MobiFlight/MobiFlight-Connector)'s library and its Python port, moza-fcd-py, whose
+author used it on a real MB7F. Two things to know:
+
+- Grey text is sent as white, because older panel software shows grey as black.
+- The two projects disagree on the MB7F's buttons 39-41. The app has SP, DEL, / (found on a real one).
+
+The MA3F's lamps: 0 FM1, 1 IND, 2 RDY, 3 the dash, 4 FM2, 5 FAIL, 6 FM, 7 MCDU MENU. The MB7F's: 0 CALL, 1 FAIL,
+2 EXEC, 3 MSG, 4 OFST.
 
 ## SimAppPro
 

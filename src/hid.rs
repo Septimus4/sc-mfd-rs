@@ -29,10 +29,15 @@ pub fn worth_looking(last: f64) -> bool {
 
 /// Windows device paths of every HID device that's plugged in.
 pub fn device_paths() -> Vec<String> {
+    let mut guid = unsafe { std::mem::zeroed() };
+    unsafe { HidD_GetHidGuid(&mut guid) };
+    interface_paths(guid)
+}
+
+/// Windows device paths of every device of a kind (its device interface) that's plugged in.
+pub fn interface_paths(guid: windows_sys::core::GUID) -> Vec<String> {
     let mut out = Vec::new();
     unsafe {
-        let mut guid = std::mem::zeroed();
-        HidD_GetHidGuid(&mut guid);
         let devs =
             SetupDiGetClassDevsW(&guid, std::ptr::null(), std::ptr::null_mut(), DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
         if devs == INVALID_HANDLE_VALUE as HDEVINFO {
@@ -193,6 +198,11 @@ impl Reader {
 
     pub fn axes(&self) -> usize {
         self.value_caps.len()
+    }
+
+    /// Which axis (0-based) has this HID usage.
+    pub fn axis_of(&self, usage: u16) -> Option<usize> {
+        self.value_caps.iter().position(|c| unsafe { c.Anonymous.NotRange.Usage } == usage)
     }
 
     /// Wait for the next input report: (buttons down, 1-based; axis values -1..1). None once the device has gone.

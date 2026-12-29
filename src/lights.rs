@@ -3,6 +3,7 @@
 //! real MFD.
 use crate::latest::Latest;
 use crate::util::Json;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub const VID: u16 = 0x4098;
@@ -23,6 +24,8 @@ pub struct Lights {
     /// the HID path of this station's MFD, once its buttons have been found. Until then, with one MFD the report
     /// goes to the only MFD there is; with several it waits, so it can't light another station's MFD
     path: Arc<Mutex<Option<String>>>,
+    /// this station's MFD isn't a CarrierAce one, so it's sent nothing
+    other: Arc<AtomicBool>,
     worker: Latest<u8>,
 }
 
@@ -42,7 +45,12 @@ impl Lights {
         let supported = matches!((p("vid"), p("pid")), (Some(v), Some(pi)) if crate::hw::role_of(v, pi).is_some());
         let path: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let to = path.clone();
+        let other = Arc::new(AtomicBool::new(false));
+        let skip = other.clone();
         let worker = Latest::new("button lights", move |level: &u8| {
+            if skip.load(Ordering::SeqCst) {
+                return true;
+            }
             let report = report(*level);
             let path = to.lock().unwrap().clone();
             let ok = match &path {
@@ -58,11 +66,12 @@ impl Lights {
             );
             ok
         });
-        Lights { supported, path, worker }
+        Lights { supported, path, other, worker }
     }
 
     /// Send the lights to this MFD (its HID path). Sends the current level again if it's a different MFD.
     pub fn use_path(&self, path: &str) {
+        self.other.store(false, Ordering::SeqCst);
         let changed = {
             let mut p = self.path.lock().unwrap();
             if p.as_deref() == Some(path) {
@@ -75,6 +84,11 @@ impl Lights {
         if changed {
             self.worker.refresh();
         }
+    }
+
+    /// This station's MFD is another make's: its lights aren't known, so nothing is sent.
+    pub fn leave_alone(&self) {
+        self.other.store(true, Ordering::SeqCst);
     }
 
     pub fn set(&self, level: u8) {
