@@ -1,6 +1,6 @@
 [package]
 name = "sc-mfd"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 description = "Star Citizen 5.0 on WINCTRL panels: live telemetry and your keybinds on CarrierAce MFDs, the 32 MCDU, ECAM and FCU + EFIS, and the UFC + HUD panel. MOZA's FMP18, MA3F and MB7F too (not yet tried on real ones)."
 repository = "https://github.com/Septimus4/sc-mfd-rs"

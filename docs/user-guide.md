@@ -334,7 +334,8 @@ The ready-made choices and the signals' names and titles come from Star Citizen'
 ## MOZA panels
 
 **None of this has been tried on a real MOZA panel yet.** It was written from what other projects found out (see
-[hardware.md](hardware.md#moza-panels)). If something is off, please open an issue with `my-setup/scmfd.log` from a run
+[hardware.md](hardware.md#moza-panels)). We're looking for testers: [what to try](../README.md#moza-testers-wanted). If
+something is off, please open an issue with `my-setup/scmfd.log` from a run
 with `SC-MFD.exe -v`: it lists every button by its number.
 
 ### The FMP18
