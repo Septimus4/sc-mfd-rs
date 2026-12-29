@@ -27,7 +27,7 @@ flowchart LR
         prev["live preview"]
     end
     browser["your browser"]
-    hw["WinWing panels<br/>MFDs, MCDU, UFC + HUD"]
+    hw["WinWing and MOZA panels<br/>MFDs, MCDU, UFC + HUD"]
 
     tlm --> src
     log --> src
@@ -62,6 +62,7 @@ flowchart LR
 | `gamelog`, `situation`, `ships`, `hangar` | Game.log, where you are, the ship list, the exec hangar timer |
 | `signals`, `expr`, `games` | the game's data as named signals, the binding language, game packs |
 | `desk`, `mcdu`, `mcdu_pages`, `ufc`, `ufc_pages` | the other panels, run by MFD 1: their drivers and what they show |
+| `moza` | MOZA's MA3F and MB7F, run by `mcdu`'s thread in place of a WINCTRL MCDU: their serial protocol, as a state machine that's given bytes and the time |
 | `panel`, `book`, `layout`, `config` | your panels, the 1/2/3 switch, the widget layout, the settings files |
 | `editor`, `preview`, `mirror` | the editor's web server, its live preview, and the link between the editor and the app |
 | `util`, `logger`, `net`, `procs`, `latest`, `release`, `checks` | helpers: files, time, the log, HTTPS, processes, background jobs, the update check, setup checks |

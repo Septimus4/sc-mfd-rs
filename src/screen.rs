@@ -1,5 +1,6 @@
 //! The MFD screen's own power and backlight, using the monitor commands (DDC/CI) it supports. Only the 768x1024 MFD
-//! screen is ever controlled, never the main monitor.
+//! screen is ever controlled, never the main monitor, and never a MOZA display: what those answer to isn't known, so
+//! they only go black.
 use crate::latest::Latest;
 use crate::util::Json;
 use crate::winmon;
@@ -26,6 +27,9 @@ pub struct Ddc {
 impl Ddc {
     pub fn open(setting: &Json, n: usize) -> Result<Ddc, String> {
         let mon = find_screen(setting, n).ok_or("the MFD screen isn't connected")?;
+        if left_alone(&mon) {
+            return Err("this screen isn't sent commands".into());
+        }
         unsafe {
             let mut count = 0u32;
             if GetNumberOfPhysicalMonitorsFromHMONITOR(mon.handle as _, &mut count) == 0 || count != 1 {
@@ -119,8 +123,17 @@ impl Screen {
     }
 }
 
+/// A screen that's sent no commands at all (a square one: a MOZA display).
+fn left_alone(mon: &winmon::Monitor) -> bool {
+    mon.w == mon.h
+}
+
 fn apply(st: &Arc<Mutex<ScreenState>>, setting: &Json, n: usize, want: (bool, Option<u32>)) -> bool {
     let (on, backlight) = want;
+    if find_screen(setting, n).is_some_and(|m| left_alone(&m)) {
+        st.lock().unwrap().on = Some(on);
+        return true;
+    }
     let target = if on { ON } else { OFF };
     let wanted = (target, st.lock().unwrap().refreshes);
     let Ok(screen) = Ddc::open(setting, n) else { return false };

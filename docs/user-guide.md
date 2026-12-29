@@ -9,6 +9,7 @@ Everything about setting up and using SC MFD. For the hardware details (USB ids,
 - [Brightness and lights](#brightness-and-lights)
 - [The MCDU](#the-mcdu)
 - [The UFC and HUD panel](#the-ufc-and-hud-panel)
+- [MOZA panels](#moza-panels)
 - [Star Citizen telemetry](#star-citizen-telemetry)
 - [Command line](#command-line)
 - [Where things are kept](#where-things-are-kept)
@@ -327,6 +328,67 @@ letters), and `{"value": "cautions"}` for a COMM window. A ready-made choice is 
 The ready-made choices and the signals' names and titles come from Star Citizen's **game pack**
 (`assets/games/star-citizen.json`), not from the app's code; see [DESIGN.md](DESIGN.md), section 11.
 
+## MOZA panels
+
+**None of this has been tried on a real MOZA panel yet.** It was written from what other projects found out (see
+[hardware.md](hardware.md#moza-panels)). If something is off, please open an issue with `my-setup/scmfd.log` from a run
+with `SC-MFD.exe -v`: it lists every button by its number.
+
+### The FMP18
+
+Its left and right DDI and its AMPCD each work as an MFD, with FLY, SHIP and FIGHT, your keybinds and the editor. Set
+`"mfds": { "count": 3 }` for all three (see [Several MFDs](#several-mfds)): MFD 1 is the left DDI, MFD 2 the AMPCD and
+MFD 3 the right DDI. Windows can't tell the two DDIs apart, so if they come out the wrong way round, swap `"role": "L"`
+and `"R"` in MFD 1's and MFD 3's `config.json`. In Windows' display settings, put the three 800x800 screens side by side
+in the same order.
+
+The app already has a number for every button, from another user's setup. If a button does the wrong thing, choose MAP in
+MENU, or start the app once with `SC-MFD.exe --map`: it then asks for each button and knob in turn. If the labels don't
+line up with the buttons, use CAL in MENU.
+
+| DDI | AMPCD | Does |
+|---|---|---|
+| OFF / NIGHT / DAY knob | DAY / NGT rocker, OFF on the BRT knob | off, night, day |
+| BRT knob | BRT knob | the screen's brightness |
+| CONT knob, turned | SYM rocker | the previous / next panel, or page of FLY, SHIP and FIGHT |
+| CONT knob, pushed | GAIN rocker | the next position (the CarrierAce MFD's 1/2/3 switch); GAIN down goes back |
+| | CONT rocker | the glow |
+
+What's different from a CarrierAce MFD:
+
+- It has no black buttons between the green ones. Those on a panel move to free green ones: SHIP gets WEAPONS,
+  THRUSTERS and SHIELDS on a side each, with their + and -. If a panel has more than fit (MIXED does), its name comes up
+  with how many were left out, and the log says which. The editor still shows and edits the panel as it's saved, with
+  its black buttons.
+- **Its button lights aren't used**: nobody has published how they work, and the app doesn't send guesses to a panel.
+- When an MFD powers down, its screen goes black, but isn't switched off.
+- The front panel's own keys and knobs aren't used. Star Citizen sees them as a joystick.
+
+### The MA3F and MB7F
+
+With no WINCTRL MCDU connected, a MOZA CDU gets [the same pages](#the-mcdu). **Close MOZA Cockpit first**: only one
+program can use the panel's port, and the editor's Cockpit tab says so if it's taken. Our pages come up about 5 seconds
+after it's found.
+
+The MA3F has the MCDU's own keys. On the MB7F each key does what its nearest Airbus key does, and goes by that name in
+the editor and in `config.json`:
+
+| MB7F | Counts as | | MB7F | Counts as |
+|---|---|---|---|---|
+| INIT REF | INIT | | HOLD | ATC COMM |
+| RTE | FPLN | | PROG | PROG |
+| CLB | PERF | | N1 LIMIT | DATA |
+| CRZ | SEC FPLN | | FIX | RAD NAV |
+| DES | FUEL PRED | | PREV / NEXT PAGE | LEFT / RIGHT |
+| MENU | MCDU MENU | | EXEC | DOWN (the next page) |
+| LEGS | DIR | | DEL | OVFY |
+| DEP ARR | AIRPORT | | | |
+
+Its lamps: FAIL as on the MCDU, MSG with a waypoint set, EXEC during a quantum jump.
+
+These panels keep their brightness when they're switched off, so the app notes what it was and puts it back when it
+closes, along with the panel's own pages. If the app is ended by force, set the brightness again in MOZA Cockpit.
+
 ## Star Citizen telemetry
 
 Star Citizen 5.0 can send its data to programs on your own PC. It's off until you switch it on:
@@ -416,5 +478,5 @@ A `my-setup` folder from an older version carries over. The editor's Panels tab 
   [Brightness and lights](#brightness-and-lights)).
 - **Keybinds don't reach the game**: they're only sent while Star Citizen is the window in front.
 - **The UFC or MCDU isn't found**: unplug it and plug it back in; the app notices within seconds. Close SimAppPro if
-  it's driving the same panel.
+  it's driving the same panel. For a MOZA CDU, close MOZA Cockpit.
 - **"An MFD app is already running"**: use Exit in the tray menu, or run `SC-MFD.exe --replace`.

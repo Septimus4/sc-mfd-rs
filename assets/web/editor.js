@@ -2470,8 +2470,9 @@ function deskPane() {
   const m = d.mcdu;
   const mcdu = section("MCDU",
     onOff("mcdu_enabled", "Use the MCDU: Star Citizen pages on its screen, its lamps, and its keys", m.enabled, "mcdu:enabled"),
-    m.enabled && (m.connected ? state("good", `Connected: MCDU ${m.connected}. It's showing the ${m.showing} page.`)
-      : state("bad", "Not found. Plug in the MCDU: it's found by itself, under any of its names.")),
+    m.enabled && (m.connected ? state("good", `Connected: ${/^MOZA/.test(m.connected) ? "" : "MCDU "}${m.connected}. It's showing the ${m.showing} page.`)
+      : m.problem ? state("bad", `Can't be used: ${m.problem}.`)
+      : state("bad", "Not found. Plug in the MCDU: it's found by itself, under any of its names. A MOZA MA3F or MB7F works too (not yet tried on a real one).")),
     ...(m.enabled ? [
       field("Screen brightness", pct("mcdu_brightness", m.brightness, "mcdu:brightness"), "BRT and DIM on the MCDU change it too, and it's kept."),
       field("Key lights", pct("mcdu_key_lights", m.key_lights, "mcdu:key_lights")),

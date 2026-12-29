@@ -1,6 +1,6 @@
 # SC MFD
 
-SC MFD turns the WINCTRL CarrierAce MFD into a Star Citizen panel. The MFD's buttons send your keybinds to the game,
+SC MFD turns the WINCTRL CarrierAce MFD (and now MOZA's FMP18) into a Star Citizen panel. The MFD's buttons send your keybinds to the game,
 and its screen shows what your ship is doing, from Star Citizen 5.0's own telemetry. It drives other WINCTRL panels
 too, and you set it all up in an editor that runs in your browser.
 
@@ -44,11 +44,17 @@ You can also arrange a panel yourself from widgets, or start from MIXED, which h
 | CarrierAce UFC (2) + HUD panel | speed, altitude, gear, power and more on its segment glass, or anything you write from the game's signals; its buttons can send keybinds |
 | WINCTRL 32 ECAM | Star Citizen's caution lights on its key lamps (or any state you choose); its keys can send keybinds |
 | WINCTRL 32 FCU + EFIS | speed, heading, altitude, vertical speed and two numbers of your choice on their glass, states on their lamps; new, off until switched on |
+| MOZA FMP18 (the two DDIs and the AMPCD) | the same Star Citizen pages, buttons and knobs as the CarrierAce MFD. No button lights yet. **Not tried on a real one** |
+| MOZA MA3F (Airbus MCDU) and MB7F (Boeing CDU) | the same pages, keys and lamps as the WINCTRL MCDU. **Not tried on a real one** |
+
+The MOZA support was written from other people's notes, without the hardware. If you have one of these panels, please
+[say how it goes](https://github.com/Septimus4/sc-mfd-rs/issues): what to look for is in the
+[user guide](docs/user-guide.md#moza-panels).
 
 ## Getting it
 
 Download the zip from the [latest release](https://github.com/Septimus4/sc-mfd-rs/releases/latest), unzip it into a
-folder of its own and run `SC-MFD.exe`. The first time, it walks you through mapping the MFD's buttons. Your settings
+folder of its own and run `SC-MFD.exe`. It knows the MFD's buttons already (MAP in MENU teaches them again). Your settings
 and panels go in a `my-setup` folder next to it. The tray menu tells you when there's a newer version.
 
 The exe isn't signed, so Windows may warn you the first time you run it. You can also [build it yourself](#building).
@@ -129,8 +135,8 @@ To see what it costs on your own PC, run `SC-MFD.exe -v`: every 10 seconds, each
 
 ## Documentation
 
-- [User guide](docs/user-guide.md): installing, the editor, several MFDs, the MCDU, the UFC, telemetry, the command
-  line, troubleshooting.
+- [User guide](docs/user-guide.md): installing, the editor, several MFDs, the MCDU, the UFC, MOZA panels, telemetry,
+  the command line, troubleshooting.
 - [Hardware](docs/hardware.md): the panels, their USB ids, and exactly what's sent to each.
 - [Architecture](docs/architecture.md) and [development](docs/development.md): how it's built, testing, CI and
   releases.

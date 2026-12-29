@@ -849,10 +849,10 @@ impl Page for CalPage {
             c.cfg["osb"]["inset"] = json!((inset + st).min(120));
         } else if n == 3 {
             c.cfg["display"]["viewport"] = serde_json::Value::Null;
-            let d = config::defaults();
-            for k in ["row", "col", "inset"] {
-                c.cfg["osb"][k] = d["osb"][k].clone();
-            }
+            let [_, row, col] = config::placing(c.panel_size.0 == c.panel_size.1);
+            c.cfg["osb"]["row"] = row;
+            c.cfg["osb"]["col"] = col;
+            c.cfg["osb"]["inset"] = config::defaults()["osb"]["inset"].clone();
         } else {
             return;
         }

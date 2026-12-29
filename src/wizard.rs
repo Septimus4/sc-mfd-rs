@@ -5,6 +5,7 @@
 //! and BACK (MENU's button) leaves. Once it has started, holding any button around the screen for 3 seconds leaves,
 //! with a countdown while you hold. Either way the mapping you had is kept.
 use crate::canvas::Surface;
+use crate::config::Model;
 use crate::core::{Core, Label, Labels, PageId, Req};
 use crate::hw::HwEvent;
 use crate::pages::{draw_title, Page};
@@ -37,7 +38,35 @@ struct Step {
     osb: u32,
 }
 
-fn build_steps() -> Vec<Step> {
+/// The controls after the buttons, for each MFD: (kind, action, what to do).
+type More = (StepKind, &'static str, &'static str);
+
+fn build_steps(model: Option<Model>) -> Vec<Step> {
+    use StepKind::*;
+    let ddi: &[More] = &[
+        (State, "power_off", "TURN THE KNOB AT\nTHE TOP TO OFF"),
+        (State, "mode_ngt", "TURN THE KNOB AT\nTHE TOP TO NIGHT"),
+        (State, "mode_day", "TURN THE KNOB AT\nTHE TOP TO DAY"),
+        (Knob, "brt_up", "TURN THE BRT KNOB UP\n(CLOCKWISE) A FEW CLICKS"),
+        (Press, "brt_down", "TURN THE BRT KNOB DOWN\n(ANTI-CLOCKWISE)"),
+        (Press, "brt_push", "PUSH THE BRT KNOB IN"),
+        (Press, "sym_up", "PREVIOUS PANEL: TURN THE\nCONT KNOB ANTI-CLOCKWISE"),
+        (Press, "sym_down", "NEXT PANEL: TURN THE\nCONT KNOB CLOCKWISE"),
+        (Press, "profile_next", "NEXT POSITION: PUSH\nTHE CONT KNOB IN"),
+    ];
+    let ampcd: &[More] = &[
+        (State, "mode_ngt", "PUSH THE DAY/NGT\nROCKER DOWN"),
+        (State, "mode_day", "PUSH THE DAY/NGT\nROCKER UP"),
+        (Knob, "brt_up", "TURN THE BRT KNOB\nUP (CLOCKWISE)"),
+        (Press, "brt_down", "TURN THE BRT KNOB DOWN\n(ANTI-CLOCKWISE)"),
+        (State, "power_off", "TURN THE BRT\nKNOB TO OFF"),
+        (Press, "sym_up", "PUSH THE SYM\nROCKER UP"),
+        (Press, "sym_down", "PUSH THE SYM\nROCKER DOWN"),
+        (Press, "cont_up", "PUSH THE CONT\nROCKER UP"),
+        (Press, "cont_down", "PUSH THE CONT\nROCKER DOWN"),
+        (Press, "profile_next", "NEXT POSITION: PUSH\nTHE GAIN ROCKER UP"),
+        (Press, "profile_prev", "POSITION BEFORE: PUSH\nTHE GAIN ROCKER DOWN"),
+    ];
     let mut steps: Vec<Step> = OSB_ORDER
         .iter()
         .map(|n| Step {
@@ -47,14 +76,14 @@ fn build_steps() -> Vec<Step> {
             osb: *n,
         })
         .collect();
-    steps.extend(INNER_ORDER.iter().map(|i| Step {
+    let green_only = matches!(model, Some(Model::Ddi | Model::Ampcd));
+    steps.extend(INNER_ORDER.iter().filter(|_| !green_only).map(|i| Step {
         kind: StepKind::Inner,
         action: format!("inner{i}"),
         prompt: "NOW PRESS THE INNER BUTTON\nIN THE FLASHING GAP",
         osb: *i,
     }));
-    use StepKind::*;
-    let more: [(StepKind, &str, &'static str); 15] = [
+    let carrier_ace: &[More] = &[
         (State, "profile_1", "SET THE SIDE PROFILE\nSWITCH TO 1"),
         (State, "profile_2", "SET THE SIDE PROFILE\nSWITCH TO 2"),
         (State, "profile_3", "SET THE SIDE PROFILE\nSWITCH TO 3"),
@@ -71,6 +100,11 @@ fn build_steps() -> Vec<Step> {
         (Press, "gain_up", "PUSH THE GAIN\nROCKER UP"),
         (Press, "gain_down", "PUSH THE GAIN\nROCKER DOWN"),
     ];
+    let more = match model {
+        Some(Model::Ddi) => ddi,
+        Some(Model::Ampcd) => ampcd,
+        _ => carrier_ace,
+    };
     steps.extend(more.iter().map(|(k, a, p)| Step { kind: *k, action: a.to_string(), prompt: p, osb: 0 }));
     steps
 }
@@ -101,7 +135,7 @@ impl MapWizard {
     pub fn new() -> Self {
         MapWizard {
             intro: false,
-            steps: build_steps(),
+            steps: build_steps(None),
             i: 0,
             buttons: BTreeMap::new(),
             axes: BTreeMap::new(),
@@ -121,6 +155,7 @@ impl MapWizard {
 
     fn begin_again(&mut self, c: &mut Core, intro: bool) {
         *self = MapWizard::new();
+        self.steps = build_steps(c.hw.mfd.as_ref().and_then(|m| m.model()));
         self.intro = intro;
         self.begin(c);
     }
@@ -333,7 +368,7 @@ impl MapWizard {
             ("KNOB PUSH", yes(acts.contains("brt_push"))),
             ("OFF", off.to_string()),
             ("NGT/DAY", yes(acts.contains("mode_ngt") || acts.contains("mode_day"))),
-            ("PROFILE SW", prof.join(" ")),
+            ("PROFILE SW", if acts.contains("profile_next") { "BUTTON".into() } else { prof.join(" ") }),
         ];
         if self.saved {
             p.text(s, "MAPPING SAVED", (w / 2.0, w * 0.26), 26.0, "fg", "center", 0);

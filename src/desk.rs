@@ -319,7 +319,7 @@ impl Desk {
         let pretty = |combo: &str| crate::panel::pretty(combo);
         let mcdu = match &self.mcdu {
             Some((m, ui)) => json!({
-                "enabled": true, "connected": m.connected(),
+                "enabled": true, "connected": m.connected(), "problem": m.problem(),
                 "brightness": level_pct(ui.screen_level), "key_lights": level_pct(ui.key_level), "indicators": level_pct(ui.marker_level),
                 "page": mc["page"].as_str().unwrap_or("menu"), "showing": format!("{:?}", ui.page).to_lowercase(),
                 "keys": ui.binds().iter().map(|(n, combo)| json!([mcdu::key_name(*n), combo, pretty(combo)])).collect::<Vec<_>>(),

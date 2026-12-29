@@ -162,3 +162,38 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 the FCU and EFIS glass reports (their headers, the segment bits of each digit and the flag bits) and the key bytes.
 No code was copied; the reports were written again from those notes, in Rust. That project is under the GNU General
 Public License, version 3, the same licence as this app (see [LICENSE](LICENSE)).
+
+### MOZA's CDUs: MobiFlight, moza-fcd-py and JoystickProfiler2
+
+`src/moza.rs` drives the MOZA MA3F and MB7F. Their serial protocol is ported from the MobiFlightMoza library of
+[MobiFlight-Connector](https://github.com/MobiFlight/MobiFlight-Connector) and from its Python port,
+[moza-fcd-py](https://github.com/kysuther/moza-fcd-py); the bytes its tests expect are those projects' own tests'. Both
+are under the MIT License:
+
+```
+MIT License
+
+Copyright (c) 2016-2022 MobiFlight, Sebastian Moebius
+Copyright (c) 2026 moza_fcd contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+The FMP18's button numbers are facts read from
+[JoystickProfiler2](https://github.com/Holdi601/JoystickProfiler2)'s device lists. None of its code is used.

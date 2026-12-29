@@ -10,7 +10,10 @@
 //!
 //! Only three kinds of report ever leave here: 64-byte screen reports (0xf0, 0xf2) and SET_LEDX (0x49) on report 0x02,
 //! which only sets a lamp until the panel is switched off. Nothing persistent, no restart, no firmware command.
+//!
+//! Without a WINCTRL MCDU, a MOZA MA3F or MB7F shows the same pages (moza.rs).
 use crate::hid;
+use crate::moza;
 use crate::util::Json;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -33,6 +36,7 @@ const FONT_ORIGIN: (u16, u16) = (52, 20);
 /// a screen sent too soon after the last one can come out garbled
 const SCREEN_GAP: Duration = Duration::from_millis(40);
 const LOOK_AGAIN_S: f64 = 3.0;
+const MOZA_AGAIN_S: f64 = 15.0;
 
 /// The lamps, by SET_LEDX index.
 pub const LED_BACKLIGHT: u8 = 0;
@@ -589,6 +593,8 @@ struct St {
     gone: bool,
     /// the panel's name while it's connected
     connected: Option<String>,
+    /// why a panel that's plugged in can't be used
+    problem: Option<String>,
 }
 
 pub enum Event {
@@ -618,7 +624,7 @@ impl Mcdu {
             on: Vec::new(),
         };
         let st = Arc::new((
-            Mutex::new(St { want: Screen::default(), lamps, stop: false, gone: false, connected: None }),
+            Mutex::new(St { want: Screen::default(), lamps, stop: false, gone: false, connected: None, problem: None }),
             Condvar::new(),
         ));
         let (tx, rx) = channel();
@@ -652,6 +658,10 @@ impl Mcdu {
 
     pub fn connected(&self) -> Option<String> {
         self.st.0.lock().unwrap().connected.clone()
+    }
+
+    pub fn problem(&self) -> Option<String> {
+        self.st.0.lock().unwrap().problem.clone()
     }
 
     pub fn poll(&self) -> Vec<Event> {
@@ -700,6 +710,97 @@ fn send_lamps(port: &Port, lamps: &Lamps) -> bool {
     ok
 }
 
+/// Run a MOZA CDU until it's unplugged or the app stops. Err says why it can't be used.
+fn run_moza(
+    cdu: &moza::Found,
+    st: &Arc<(Mutex<St>, Condvar)>,
+    tx: &Sender<Event>,
+    reading: &Arc<AtomicIsize>,
+) -> Result<(), String> {
+    let (kind, name) = (cdu.kind, cdu.kind.name());
+    let m = &st.0;
+    let port = moza::Port::open(&cdu.port).map_err(|taken| match taken {
+        true => "another program is using it. Close MOZA Cockpit",
+        false => "its serial port can't be opened",
+    })?;
+    let now = crate::util::mono;
+    let mut session = moza::Session::new(now());
+    let mut on = false;
+    let result = loop {
+        let (want, lamps, stop) = {
+            let s = m.lock().unwrap();
+            (s.want.clone(), s.lamps.clone(), s.stop)
+        };
+        if stop {
+            session.stop(now());
+        } else {
+            session.show(&want);
+            session.light(moza::Lights::new(kind, lamps.screen, lamps.backlight, lamps.markers, &lamps.on));
+            session.tick(now());
+        }
+        // waits a moment for something to come, so this goes round 20 times a second at least
+        let Some(bytes) = port.write(&session.take()).then(|| port.read()).flatten() else {
+            break Ok(()); // unplugged
+        };
+        session.feed(&bytes, now());
+        if session.stopped(now()) {
+            port.write(&session.take());
+            log::info!("MCDU: the {name} shows its own pages again");
+            break Ok(());
+        }
+        if let Some(why) = session.failed() {
+            break Err(why.to_string());
+        }
+        if session.ready() && !on {
+            on = true;
+            log::info!("MCDU: {name} found, and showing our pages ({})", cdu.port);
+            {
+                let mut s = m.lock().unwrap();
+                s.connected = Some(name.to_string());
+                s.problem = None;
+            }
+            let _ = tx.send(Event::Attached);
+            match cdu.keys.as_deref().and_then(hid::Reader::open) {
+                Some(reader) => read_moza_keys(kind, reader, tx.clone(), reading.clone()),
+                None => log::warn!("MCDU: the {name}'s keys can't be read"),
+            }
+        }
+    };
+    if on {
+        log::info!("MCDU: {name} disconnected");
+        m.lock().unwrap().connected = None;
+        let _ = tx.send(Event::Detached);
+        let h = reading.swap(0, Ordering::SeqCst);
+        if h != 0 {
+            hid::cancel(h as HANDLE);
+        }
+    }
+    result
+}
+
+/// Its keys are a game controller's buttons, read on a thread of their own until they're gone.
+fn read_moza_keys(kind: moza::Kind, mut reader: hid::Reader, tx: Sender<Event>, reading: Arc<AtomicIsize>) {
+    let raw = reader.handle as isize;
+    reading.store(raw, Ordering::SeqCst);
+    std::thread::Builder::new()
+        .name("mcdu-keys".into())
+        .spawn(move || {
+            // what's down already isn't a press
+            let mut down = reader.current().map(|s| s.0).unwrap_or_default();
+            while let Some((now, _)) = reader.read() {
+                for (from, to, pressed) in [(&down, &now, true), (&now, &down, false)] {
+                    for k in to.iter().filter(|k| !from.contains(k)).filter_map(|k| kind.key(*k)) {
+                        let _ = tx.send(Event::Key(k, pressed));
+                    }
+                }
+                down = now;
+            }
+            // nobody may cancel it once it's closed
+            let _ = reading.compare_exchange(raw, 0, Ordering::SeqCst, Ordering::SeqCst);
+        })
+        .ok();
+}
+
 fn work(st: Arc<(Mutex<St>, Condvar)>, tx: Sender<Event>, reading: Arc<AtomicIsize>) {
     let started = Instant::now();
     let clock = || started.elapsed().as_millis() as u32;
@@ -707,16 +808,37 @@ fn work(st: Arc<(Mutex<St>, Condvar)>, tx: Sender<Event>, reading: Arc<AtomicIsi
     let mut seq = 0u8;
     let mut upload: Option<Vec<Step>> = None;
     let mut looked = f64::NEG_INFINITY;
+    // a MOZA panel that couldn't be used is tried again by itself: MOZA Cockpit may have been closed since
+    let mut moza_again = f64::INFINITY;
     loop {
         if m.lock().unwrap().stop {
             return;
         }
-        let found = if hid::worth_looking(looked) {
+        let look = hid::worth_looking(looked) || crate::util::mono() >= moza_again;
+        let found = if look {
             looked = crate::util::mono();
             find()
         } else {
             None
         };
+        if found.is_none() && look {
+            match moza::find() {
+                Some(cdu) => {
+                    if let Err(why) = run_moza(&cdu, &st, &tx, &reading) {
+                        let mut s = m.lock().unwrap();
+                        if s.problem.as_ref() != Some(&why) {
+                            log::warn!("MCDU: the {} can't be used: {why}", cdu.kind.name());
+                        }
+                        s.problem = Some(why);
+                    }
+                    moza_again = crate::util::mono() + MOZA_AGAIN_S;
+                }
+                None => {
+                    m.lock().unwrap().problem = None;
+                    moza_again = f64::INFINITY;
+                }
+            }
+        }
         let Some((path, name)) = found else {
             let s = m.lock().unwrap();
             let _ = c.wait_timeout_while(s, Duration::from_secs_f64(LOOK_AGAIN_S), |s| !s.stop);
