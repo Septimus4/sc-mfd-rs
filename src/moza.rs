@@ -27,7 +27,7 @@ use windows_sys::Win32::Storage::FileSystem::*;
 
 // ------------------------------------------------------------------------------------------------- the panels
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Kind {
     Ma3f,
     Mb7f,
@@ -139,12 +139,11 @@ impl Kind {
     }
 }
 
-/// A panel that's plugged in: its serial port and its keys, as Windows device paths.
+/// A panel that's plugged in, and its serial port (a Windows device path).
 #[derive(Clone, Debug)]
 pub struct Found {
     pub kind: Kind,
     pub port: String,
-    pub keys: Option<String>,
 }
 
 /// Serial ports, as Windows lists them.
@@ -157,8 +156,12 @@ pub fn find() -> Option<Found> {
         let id = format!("vid_{MOZA:04x}&pid_{:04x}", k.pid());
         ports.iter().find(|p| p.to_lowercase().contains(&id)).map(|p| (k, p.clone()))
     })?;
-    let keys = hid::controllers().into_iter().find(|c| (c.vid, c.pid) == (MOZA, kind.pid())).map(|c| c.path);
-    Some(Found { kind, port, keys })
+    Some(Found { kind, port })
+}
+
+/// Its keys, once Windows has them: that can be a while after its port.
+pub fn keys_of(kind: Kind) -> Option<String> {
+    hid::controllers().into_iter().find(|c| (c.vid, c.pid) == (MOZA, kind.pid())).map(|c| c.path)
 }
 
 // ------------------------------------------------------------------------------------------------- serial frames
@@ -612,6 +615,16 @@ impl Lights {
     }
 }
 
+/// The brightness and lights a panel had before we changed them. It keeps ours when it's unplugged or the PC sleeps, so
+/// this has to outlive the session: once something was changed, what the panel says no longer counts.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Before {
+    screen: Option<u32>,
+    /// (what, group, value)
+    lights: Vec<(u8, u8, u8)>,
+    changed: bool,
+}
+
 #[derive(PartialEq, Clone, Copy, Debug)]
 enum State {
     /// waiting for the answer to the first hello, then to the screen's own
@@ -652,12 +665,11 @@ pub struct Session {
     // the lights: what's wanted, what was sent, and what the panel had before
     lights: Option<Lights>,
     sent: Option<Lights>,
-    had_screen: Option<u32>,
-    had: Vec<(u8, u8, u8)>,
+    before: Before,
 }
 
 impl Session {
-    pub fn new(now: f64) -> Session {
+    pub fn new(now: f64, before: Before) -> Session {
         let mut s = Session {
             out: Vec::new(),
             decoder: Decoder::default(),
@@ -681,8 +693,7 @@ impl Session {
             whole_at: now,
             lights: None,
             sent: None,
-            had_screen: None,
-            had: Vec::new(),
+            before,
         };
         s.send(HELLO, &[]);
         s
@@ -696,6 +707,11 @@ impl Session {
     /// The panel is showing our pages.
     pub fn ready(&self) -> bool {
         self.ready
+    }
+
+    /// What to put back, for the next session if this one ends without doing it.
+    pub fn before(&self) -> &Before {
+        &self.before
     }
 
     /// Why it can't go on.
@@ -726,11 +742,11 @@ impl Session {
             for lamp in (0..8).filter(|l| sent.lit & 1 << l != 0) {
                 self.send(SET, &[LED, lamp, 0]);
             }
-            if let Some(v) = self.had_screen {
+            if let Some(v) = self.before.screen {
                 self.set(SCREEN_LEVEL, &v.to_le_bytes());
             }
             // the brightness first: the mode decides whether it counts
-            let mut had = std::mem::take(&mut self.had);
+            let mut had = std::mem::take(&mut self.before.lights);
             had.sort_by_key(|h| std::cmp::Reverse(h.0));
             for (what, group, value) in had {
                 self.send(SET, &[what, group, value]);
@@ -783,9 +799,9 @@ impl Session {
         if m.command == ASK | REPLY {
             if let [what @ (MODE | RANGE), group @ (KEYS | LAMPS), .., value] = m.payload[..] {
                 // only what it had before we changed it
-                if self.sent.is_none() && m.payload.len() >= 3 && !self.had.iter().any(|h| (h.0, h.1) == (what, group))
-                {
-                    self.had.push((what, group, value));
+                let had = &mut self.before.lights;
+                if !self.before.changed && m.payload.len() >= 3 && !had.iter().any(|h| (h.0, h.1) == (what, group)) {
+                    had.push((what, group, value));
                 }
             }
             return;
@@ -850,7 +866,9 @@ impl Session {
         if self.settings_at.is_some_and(|t| now >= t) {
             self.settings_at = None;
             self.settings_known = true;
-            self.had_screen = self.had_screen.or(screen_level(&self.said));
+            if !self.before.changed {
+                self.before.screen = self.before.screen.or(screen_level(&self.said));
+            }
             self.said = Vec::new();
         }
         if !self.ready && self.settings_known && self.may_draw {
@@ -888,6 +906,7 @@ impl Session {
 
     fn send_lights(&mut self) {
         let Some(want) = self.lights.filter(|l| self.ready && Some(*l) != self.sent) else { return };
+        self.before.changed = true;
         let was = self.sent;
         if was.map(|w| w.screen) != Some(want.screen) {
             self.set(SCREEN_LEVEL, &want.screen.min(100).to_le_bytes());
@@ -955,17 +974,7 @@ impl Session {
             // the panel is starting over
             self.connections.retain(|c| c.service != service);
         }
-        match service {
-            SETTINGS => {
-                (self.said, self.settings_at, self.settings_known) = (Vec::new(), None, false);
-                self.not_ready(now);
-            }
-            TEXT => {
-                (self.text, self.may_draw, self.shown) = (Vec::new(), false, None);
-                self.not_ready(now);
-            }
-            _ => (self.tokens, self.first_token) = (Vec::new(), true),
-        }
+        self.forget(service, now);
         let taken = |p: u16, all: &[Connection]| {
             OURS.contains(&p) || [FILES, TEXT_UDP].contains(&p) || all.iter().any(|c| c.local == p)
         };
@@ -991,6 +1000,31 @@ impl Session {
         self.stream(&wire, false);
     }
 
+    /// This connection is new, or gone: what was said on it no longer counts.
+    fn forget(&mut self, service: u16, now: f64) {
+        match service {
+            SETTINGS => {
+                (self.said, self.settings_at, self.settings_known) = (Vec::new(), None, false);
+                self.not_ready(now);
+            }
+            TEXT => {
+                (self.text, self.may_draw, self.shown) = (Vec::new(), false, None);
+                self.not_ready(now);
+            }
+            _ => (self.tokens, self.first_token) = (Vec::new(), true),
+        }
+    }
+
+    /// Connections that both sides have closed go. Unless we're stopping, the panel has START_S to open them again.
+    fn drop_closed(&mut self, now: f64) {
+        while let Some(i) = self.connections.iter().position(|c| c.closed && c.peer_closed) {
+            let service = self.connections.remove(i).service;
+            if self.stop_by.is_none() {
+                self.forget(service, now);
+            }
+        }
+    }
+
     fn not_ready(&mut self, now: f64) {
         self.ready = false;
         self.sent = None;
@@ -1009,7 +1043,7 @@ impl Session {
         } else if w.fin {
             c.closed = true;
         }
-        self.connections.retain(|c| !(c.closed && c.peer_closed));
+        self.drop_closed(now);
     }
 
     fn asked_for(&mut self, local: u16, isn: u16, what: Request, now: f64) {
@@ -1023,7 +1057,7 @@ impl Session {
         // one it has sent before is answered again, but not used again
         let (wire, service) = (ack(c.peer, c.peer_isn), c.service);
         self.stream(&wire, true);
-        self.connections.retain(|c| !(c.closed && c.peer_closed));
+        self.drop_closed(now);
         if let (true, Request::Data(bytes)) = (new, what) {
             match service {
                 SETTINGS => self.settings_said(bytes, now),
@@ -1070,6 +1104,9 @@ impl Session {
     }
 
     fn token_said(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return; // it only says that it's still there
+        }
         // it starts with one byte that isn't part of anything
         let skip = std::mem::take(&mut self.first_token) as usize;
         self.tokens.extend_from_slice(bytes.get(skip..).unwrap_or(&[]));
@@ -1087,6 +1124,13 @@ impl Session {
 
 pub struct Port {
     h: HANDLE,
+}
+
+/// What a panel is talked to over: its port, or a made-up panel in the tests.
+pub trait Wire {
+    /// What has come, after waiting a moment for it. None once the panel has gone.
+    fn read(&self) -> Option<Vec<u8>>;
+    fn write(&self, bytes: &[u8]) -> bool;
 }
 
 /// how long read() waits for something to come
@@ -1136,16 +1180,18 @@ impl Port {
             Ok(port)
         }
     }
+}
 
-    /// What has come, up to READ_MS from now. None once the panel has gone.
-    pub fn read(&self) -> Option<Vec<u8>> {
+impl Wire for Port {
+    /// (up to READ_MS from now)
+    fn read(&self) -> Option<Vec<u8>> {
         let mut buf = [0u8; 1024];
         let mut got = 0u32;
         let ok = unsafe { ReadFile(self.h, buf.as_mut_ptr(), buf.len() as u32, &mut got, std::ptr::null_mut()) } != 0;
         ok.then(|| buf[..got as usize].to_vec())
     }
 
-    pub fn write(&self, bytes: &[u8]) -> bool {
+    fn write(&self, bytes: &[u8]) -> bool {
         let mut done = 0u32;
         bytes.is_empty()
             || (unsafe { WriteFile(self.h, bytes.as_ptr(), bytes.len() as u32, &mut done, std::ptr::null_mut()) } != 0
@@ -1160,7 +1206,7 @@ impl Drop for Port {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
@@ -1285,8 +1331,8 @@ mod tests {
 
     /// The panel's side, from the same notes: it shows that the two halves agree, not that a real panel does.
     #[derive(Default)]
-    struct Panel {
-        out: Vec<u8>,
+    pub(crate) struct Panel {
+        pub(crate) out: Vec<u8>,
         decoder: Decoder,
         streams: BTreeMap<u16, Stream>,
         settings: BTreeMap<u32, Vec<u8>>,
@@ -1298,6 +1344,8 @@ mod tests {
         wholes: usize,
         changes: Vec<usize>,
         token_back: bool,
+        /// it says it's still there on the tokens' connection before anything else
+        early: bool,
         /// how many of the next frames it doesn't hear
         deaf: usize,
         /// it sends its log all the time
@@ -1305,7 +1353,7 @@ mod tests {
     }
 
     impl Panel {
-        fn new() -> Panel {
+        pub(crate) fn new() -> Panel {
             let mut p = Panel { rows: vec![(String::new(), vec![]); ROWS], ..Default::default() };
             p.settings.insert(SCREEN_LEVEL, 73u32.to_le_bytes().to_vec());
             p.groups.extend([((MODE, KEYS), 1), ((MODE, LAMPS), 0), ((RANGE, KEYS), 5), ((RANGE, LAMPS), 6)]);
@@ -1360,7 +1408,28 @@ mod tests {
             self.stream(&wire, false);
         }
 
-        fn feed(&mut self, bytes: &[u8]) {
+        /// It's unplugged and back: it keeps its settings and lights, and nothing else.
+        pub(crate) fn replugged(self) -> Panel {
+            Panel { settings: self.settings, groups: self.groups, ..Panel::new() }
+        }
+
+        pub(crate) fn screen_level(&self) -> u32 {
+            u32_at(&self.settings[&SCREEN_LEVEL], 0).unwrap()
+        }
+
+        pub(crate) fn lights_as_new(&self) -> bool {
+            self.groups == Panel::new().groups
+        }
+
+        /// Close one of its connections, as when the screen's board drops it.
+        fn close(&mut self, service: u16) {
+            let s = self.streams.values_mut().find(|s| s.service == service).unwrap();
+            s.isn += 1;
+            let wire = fin(s.host, s.isn);
+            self.stream(&wire, false);
+        }
+
+        pub(crate) fn feed(&mut self, bytes: &[u8]) {
             for m in self.decoder.feed(bytes) {
                 assert_eq!(m.pair, TO_PANEL);
                 assert!(allowed(m.command, &m.payload));
@@ -1413,6 +1482,9 @@ mod tests {
                     }
                     self.queue(port, &all);
                 } else if first && service == TOKENS {
+                    if self.early {
+                        self.streams.get_mut(&port).unwrap().out.push_back(vec![]);
+                    }
                     self.queue(port, &[&[0xFF][..], &package(TOKEN, &[1, 2, 3, 4])].concat());
                 }
                 return;
@@ -1515,7 +1587,7 @@ mod tests {
 
     fn started(p: &mut Panel) -> (Session, f64) {
         let mut now = 100.0;
-        let mut s = Session::new(now);
+        let mut s = Session::new(now, Before::default());
         s.show(&page("HELLO ☐"));
         s.light(Lights { screen: 90, keys: 9, lamps: 12, lit: 0b10 });
         run(&mut s, p, &mut now, 8.0);
@@ -1582,9 +1654,39 @@ mod tests {
     }
 
     #[test]
+    fn a_page_connection_that_closes_is_noticed() {
+        for service in [TEXT, SETTINGS] {
+            let mut p = Panel::new();
+            let (mut s, mut now) = started(&mut p);
+            p.close(service);
+            run(&mut s, &mut p, &mut now, 1.0);
+            assert!(!s.ready(), "{service}");
+            assert!(s.connection(service).is_none());
+            // the panel opens it again, and gets the page
+            p.streams.retain(|_, c| c.service != service);
+            p.rows = vec![(String::new(), vec![]); ROWS];
+            p.connect(&[service]);
+            run(&mut s, &mut p, &mut now, 6.0);
+            assert!(s.ready(), "{service}");
+            assert_eq!(p.rows[3].0.trim(), "HELLO □");
+            // or it doesn't: that's given up, so everything starts again
+            p.close(service);
+            run(&mut s, &mut p, &mut now, 21.0);
+            assert_eq!(s.failed(), Some("it didn't get ready"), "{service}");
+        }
+    }
+
+    #[test]
+    fn a_token_after_an_empty_message_still_goes_back() {
+        let mut p = Panel { early: true, ..Panel::new() };
+        started(&mut p);
+        assert!(p.token_back);
+    }
+
+    #[test]
     fn a_silent_panel_is_given_up() {
         let mut now = 0.0;
-        let mut s = Session::new(now);
+        let mut s = Session::new(now, Before::default());
         let mut p = Panel { deaf: usize::MAX, ..Panel::new() };
         run(&mut s, &mut p, &mut now, 21.0);
         assert_eq!(s.failed(), Some("it doesn't answer"));

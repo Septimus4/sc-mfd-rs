@@ -3,10 +3,10 @@
 use crate::config::Model;
 use crate::hid;
 use crate::util::{self, Json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// Right after a controller appears, switches that are already ON look like presses. Ignore the MFD for this long.
 pub const SETTLE_S: f64 = 0.6;
@@ -89,6 +89,17 @@ pub fn model_of(vid: u16, pid: u16) -> Option<Model> {
     }
 }
 
+const MAKES: [(u16, &str); 2] = [(WINCTRL, "WINCTRL"), (MOZA, "MOZA")];
+
+/// `device.make`, for a role that MFDs of two makes have.
+pub fn parse_make(s: &str) -> Option<u16> {
+    MAKES.iter().find(|(_, name)| name.eq_ignore_ascii_case(s.trim())).map(|(vid, _)| *vid)
+}
+
+pub fn make_name(vid: u16) -> &'static str {
+    MAKES.iter().find(|(v, _)| *v == vid).map_or("", |(_, name)| name)
+}
+
 /// L, C or R for a CarrierAce MFD, else None.
 pub fn role_of(vid: u16, pid: u16) -> Option<&'static str> {
     if vid != WINCTRL {
@@ -118,17 +129,22 @@ pub fn is_mfd(device: &Json, vid: u16, pid: u16) -> bool {
 }
 
 /// The MFDs in the order they're counted in, each with its role: left, centre, right, then anything else, by path.
-/// A FMP18's left and right displays can't be told apart, so the first by path is taken for the left one.
-pub fn in_order<'a>(found: &[&'a hid::Info]) -> Vec<(&'a hid::Info, Option<&'static str>)> {
+/// A FMP18's left and right displays can't be told apart, so `sides` says which path is which (see new_sides). One
+/// that's on its own, with neither of those there, is taken for the left one.
+pub fn in_order<'a>(found: &[&'a hid::Info], sides: Option<&Sides>) -> Vec<Placed<'a>> {
     let mut v = found.to_vec();
     v.sort_by_key(|c| c.path.to_lowercase());
-    let mut sides = ["L", "R"].into_iter();
+    let sides = new_sides(&v, sides).filter(|s| v.iter().any(|c| s.contains(&c.path.to_lowercase())));
+    let mut alone = Some("L");
     let mut centre = Some("C");
     let mut out: Vec<_> = v
         .into_iter()
         .map(|c| {
             let role = match model_of(c.vid, c.pid) {
-                Some(Model::Ddi) => sides.next(),
+                Some(Model::Ddi) => match &sides {
+                    Some(s) => s.iter().position(|p| *p == c.path.to_lowercase()).map(|i| ["L", "R"][i]),
+                    None => alone.take(),
+                },
                 Some(Model::Ampcd) => centre.take(),
                 _ => role_of(c.vid, c.pid),
             };
@@ -142,6 +158,84 @@ pub fn in_order<'a>(found: &[&'a hid::Info]) -> Vec<(&'a hid::Info, Option<&'sta
     out
 }
 
+/// An MFD, and its role if it has one.
+pub type Placed<'a> = (&'a hid::Info, Option<&'static str>);
+/// The paths (in small letters) of a FMP18's left and right display.
+pub type Sides = [String; 2];
+
+/// Which display is the left one and which the right: the first and second by path, once both have been there at the
+/// same time. After that each stays what it is, whichever is unplugged, and one that's moved to another USB port takes
+/// the place of the one that's missing.
+fn new_sides(found: &[&hid::Info], known: Option<&Sides>) -> Option<Sides> {
+    let mut here: Vec<String> =
+        found.iter().filter(|c| model_of(c.vid, c.pid) == Some(Model::Ddi)).map(|c| c.path.to_lowercase()).collect();
+    here.sort();
+    let both = |v: &[String]| v.get(..2).map(|p| [p[0].clone(), p[1].clone()]);
+    let Some(known) = known else { return both(&here) };
+    let mut new = here.iter().filter(|p| !known.contains(p));
+    let mut sides = known.clone();
+    match [here.contains(&known[0]), here.contains(&known[1])] {
+        [false, false] => return both(&here).or(Some(sides)),
+        [false, true] => new.next().map(|p| sides[0] = p.clone()),
+        [true, false] => new.next().map(|p| sides[1] = p.clone()),
+        [true, true] => None,
+    };
+    Some(sides)
+}
+
+/// What the MFDs' watchers share, so that no two of them use the same one.
+struct Pairing {
+    sides: Option<Sides>,
+    /// the path (in small letters) of the one each station uses
+    used: BTreeMap<usize, String>,
+}
+
+static PAIRING: Mutex<Pairing> = Mutex::new(Pairing { sides: None, used: BTreeMap::new() });
+
+impl Pairing {
+    /// This station's MFD among those plugged in. No other station gets it from now on.
+    fn give<'a>(&mut self, station: usize, pick: &Pick, mfds: &[&'a hid::Info]) -> Option<Placed<'a>> {
+        self.sides = new_sides(mfds, self.sides.as_ref());
+        let taken: Vec<&String> = self.used.iter().filter(|(s, _)| **s != station).map(|(_, p)| p).collect();
+        let got = pick.choose(mfds, self.sides.as_ref(), &taken);
+        match got {
+            Some((c, _)) => drop(self.used.insert(station, c.path.to_lowercase())),
+            // one it may still be reading stays its own while it's there
+            None => self.used.retain(|s, p| *s != station || mfds.iter().any(|c| c.path.to_lowercase() == *p)),
+        }
+        got
+    }
+
+    /// Is it known whether this display is the left or the right one?
+    fn sure(&self, path: &str) -> bool {
+        self.sides.as_ref().is_some_and(|s| s.contains(&path.to_lowercase()))
+    }
+}
+
+/// Roles for the MFDs that have none yet: those plugged in first, then the ones that aren't. `present` is what's
+/// plugged in (make, role), `taken` the roles already given. The make is named only where two makes have that role.
+pub fn free_roles(
+    present: &[(u16, &'static str)],
+    taken: &[(Option<u16>, &'static str)],
+) -> Vec<(Option<u16>, &'static str)> {
+    let mut left: Vec<(u16, &'static str)> = Vec::new();
+    for p in present {
+        if !left.contains(p) {
+            left.push(*p);
+        }
+    }
+    let shared: Vec<&str> =
+        left.iter().filter(|(v, r)| left.iter().any(|(v2, r2)| r == r2 && v != v2)).map(|(_, r)| *r).collect();
+    for (make, role) in taken {
+        if let Some(i) = left.iter().position(|(v, r)| r == role && make.is_none_or(|m| m == *v)) {
+            left.remove(i);
+        }
+    }
+    let away = MFD_FAMILY.iter().map(|(_, r)| *r);
+    let away = away.filter(|r| !present.iter().any(|p| p.1 == *r) && !taken.iter().any(|t| t.1 == *r));
+    left.iter().map(|(v, r)| (shared.contains(r).then_some(*v), *r)).chain(away.map(|r| (None, r))).collect()
+}
+
 /// Which controller a station uses when there are several MFDs: `device.path` (exact) wins, then `device.role` (L, C
 /// or R), then `device.index` (0-based), then the station's own number.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -149,6 +243,8 @@ pub struct Pick {
     pub index: usize,
     pub path: Option<String>,
     pub role: Option<&'static str>,
+    /// only this make's MFD has the role
+    pub make: Option<u16>,
 }
 
 impl Pick {
@@ -157,20 +253,23 @@ impl Pick {
         let path =
             device.get("path").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
         let role = device.get("role").and_then(|v| v.as_str()).and_then(parse_role);
-        Pick { index, path, role }
+        let make = device.get("make").and_then(|v| v.as_str()).and_then(parse_make);
+        Pick { index, path, role, make }
     }
 
     /// Choose among the controllers that are the MFD by their USB ids.
-    pub fn choose<'a>(&self, exact: &[&'a hid::Info]) -> Option<&'a hid::Info> {
+    pub fn choose<'a>(&self, exact: &[&'a hid::Info], sides: Option<&Sides>, taken: &[&String]) -> Option<Placed<'a>> {
         if let Some(p) = &self.path {
-            return exact.iter().find(|c| c.path.eq_ignore_ascii_case(p)).copied();
+            return exact.iter().find(|c| c.path.eq_ignore_ascii_case(p)).map(|c| (*c, None));
         }
-        let mut sorted = in_order(exact).into_iter();
+        let free = |c: &hid::Info| !taken.iter().any(|p| **p == c.path.to_lowercase());
+        let mut sorted = in_order(exact, sides).into_iter();
         match self.role {
-            Some(r) => sorted.find(|(_, role)| *role == Some(r)),
-            None => sorted.nth(self.index),
+            Some(r) => {
+                sorted.find(|(c, role)| *role == Some(r) && self.make.is_none_or(|make| make == c.vid) && free(c))
+            }
+            None => sorted.nth(self.index).filter(|(c, _)| free(c)),
         }
-        .map(|(c, _)| c)
     }
 
     /// Only the first MFD falls back to a controller that's merely named like one.
@@ -183,7 +282,7 @@ impl Pick {
 pub fn mfd_controllers(device: &Json) -> Vec<(hid::Info, Option<&'static str>)> {
     let found: Vec<hid::Info> = hid::controllers().into_iter().filter(|c| is_mfd(device, c.vid, c.pid)).collect();
     let order: Vec<(String, Option<&'static str>)> =
-        in_order(&found.iter().collect::<Vec<_>>()).into_iter().map(|(c, r)| (c.path.clone(), r)).collect();
+        in_order(&found.iter().collect::<Vec<_>>(), None).into_iter().map(|(c, r)| (c.path.clone(), r)).collect();
     let mut found = found;
     order
         .into_iter()
@@ -385,6 +484,13 @@ impl InputManager {
             .unwrap_or_default()
     }
 
+    /// These buttons (1-based) are down.
+    #[cfg(test)]
+    pub fn hold_for_test(&mut self, down: &[u16]) {
+        self.connected = true;
+        self.down = down.iter().copied().collect();
+    }
+
     /// Every button held right now, 0-based.
     pub fn held_buttons(&self) -> Vec<usize> {
         self.down.iter().map(|b| *b as usize - 1).collect()
@@ -398,10 +504,13 @@ fn watch(device: Json, mut pick: Pick, station: usize, tx: Sender<Raw>, stop: Ar
     let current: Arc<AtomicIsize> = Arc::new(AtomicIsize::new(0));
     let alive = Arc::new(AtomicBool::new(false));
     let mut exact_now = false;
+    let mut alone: Option<String> = None;
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut looked = f64::NEG_INFINITY;
     while !stop.load(Ordering::SeqCst) {
-        if (!alive.load(Ordering::SeqCst) || !exact_now) && hid::worth_looking(looked) {
+        // a display that came alone may turn out to be the other one, once both are there
+        let unsure = alone.as_ref().is_some_and(|p| !PAIRING.lock().unwrap().sure(p));
+        if (!alive.load(Ordering::SeqCst) || !exact_now || unsure) && hid::worth_looking(looked) {
             looked = util::mono();
             let found = hid::controllers();
             for c in &found {
@@ -412,15 +521,23 @@ fn watch(device: Json, mut pick: Pick, station: usize, tx: Sender<Raw>, stop: Ar
             }
             seen.retain(|p| found.iter().any(|c| &c.path == p));
             let mfds: Vec<&hid::Info> = found.iter().filter(|c| is_mfd(&device, c.vid, c.pid)).collect();
-            let exact = pick.choose(&mfds);
+            let got = PAIRING.lock().unwrap().give(station, &pick, &mfds);
+            let exact = got.map(|(c, _)| c);
             // never another station's MFD: the known ones are only ever chosen by their USB ids
             let named = found
                 .iter()
                 .filter(|c| model_of(c.vid, c.pid).is_none())
                 .find(|c| names.iter().any(|n| c.name.to_uppercase().contains(n)));
             let chosen = match (exact, alive.load(Ordering::SeqCst)) {
-                (Some(e), true) if !exact_now => {
-                    log::info!("  -> '{}' is the MFD itself, so it's used instead", e.name);
+                (Some(e), true) if !exact_now || alone.as_ref().is_some_and(|p| *p != e.path) => {
+                    if exact_now {
+                        log::info!(
+                            "  -> both of the FMP18's DDIs are here now, and MFD {}'s is the other",
+                            station + 1
+                        );
+                    } else {
+                        log::info!("  -> '{}' is the MFD itself, so it's used instead", e.name);
+                    }
                     hid::cancel(current.load(Ordering::SeqCst) as _);
                     while alive.load(Ordering::SeqCst) {
                         util::sleep(0.02);
@@ -450,12 +567,16 @@ fn watch(device: Json, mut pick: Pick, station: usize, tx: Sender<Raw>, stop: Ar
                         path
                     );
                     // from now on this station keeps to that MFD, so unplugging another one can't move it
-                    if pick.path.is_none() && pick.role.is_none() && role.is_some() {
-                        pick.role = role;
-                    }
-                    // a DDI's role is only its place among those plugged in, so its own path says which one it is
-                    if pick.path.is_none() && matches!(model, Some(Model::Ddi | Model::Ampcd)) {
-                        pick.path = Some(path.clone());
+                    alone = None;
+                    if exact && pick.path.is_none() && model.is_some() {
+                        let place = got.and_then(|(_, r)| r);
+                        pick.make = c.map(|c| c.vid);
+                        pick.role = pick.role.or(place);
+                        if pick.role.is_none() {
+                            pick.path = Some(path.clone()); // a third DDI has no place of its own
+                        } else if model == Some(Model::Ddi) {
+                            alone = Some(path.clone());
+                        }
                     }
                     exact_now = exact;
                     current.store(reader.handle as isize, Ordering::SeqCst);
@@ -521,9 +642,9 @@ mod tests {
         let of = |path: &str, pid| hid::Info { vid: MOZA, pid, ..info(path) };
         let (right, centre, left) = (of("3", DDI), of("2", AMPCD), of("1", DDI));
         let all = vec![&right, &centre, &left];
-        let roles: Vec<_> = in_order(&all).into_iter().map(|(c, r)| (c.path.as_str(), r)).collect();
+        let roles: Vec<_> = in_order(&all, None).into_iter().map(|(c, r)| (c.path.as_str(), r)).collect();
         assert_eq!(roles, [("1", Some("L")), ("2", Some("C")), ("3", Some("R"))]);
-        let pick = |cfg: serde_json::Value| Pick::from_cfg(&cfg, 0).choose(&all).map(|i| i.path.clone());
+        let pick = |cfg: serde_json::Value| Pick::from_cfg(&cfg, 0).choose(&all, None, &[]).map(|i| i.0.path.clone());
         assert_eq!(pick(json!({"role": "R"})), Some("3".into()));
         assert_eq!(pick(json!({"index": 1})), Some("2".into()));
         // the usual settings, which name a CarrierAce MFD, find them too, but not the front panel
@@ -531,8 +652,63 @@ mod tests {
         assert!(is_mfd(&device, MOZA, DDI) && is_mfd(&device, MOZA, AMPCD) && !is_mfd(&device, MOZA, 0x1300));
         // CarrierAce MFDs are counted first
         let ours = info("9");
-        let first = in_order(&[&left, &ours])[0].0.path.clone();
+        let first = in_order(&[&left, &ours], None)[0].0.path.clone();
         assert_eq!(first, "9");
+    }
+
+    /// Which displays three MFDs (L, C, R) get, when these are plugged in one after the other.
+    #[test]
+    fn no_two_mfds_get_the_same_display() {
+        let of = |path: &str, pid| hid::Info { vid: MOZA, pid, ..info(path) };
+        let (one, two, three, five) = (of("1", DDI), of("2", AMPCD), of("3", DDI), of("5", DDI));
+        let role = |r: &str| Pick::from_cfg(&json!({ "role": r }), 0);
+        let (l, c, r) = (role("L"), role("C"), role("R"));
+        let mut p = Pairing { sides: None, used: BTreeMap::new() };
+        let path = |got: Option<Placed>| got.map(|(c, _)| c.path.clone());
+        // the right one is there first, alone: it's taken for the left one, until that one comes
+        assert_eq!(path(p.give(0, &l, &[&three])), Some("3".into()));
+        assert_eq!(path(p.give(2, &r, &[&three])), None);
+        assert!(!p.sure("3"));
+        let all = [&three, &two, &one];
+        assert_eq!(path(p.give(2, &r, &all)), None, "MFD 1 still has it");
+        assert_eq!(path(p.give(0, &l, &all)), Some("1".into()));
+        assert_eq!(path(p.give(2, &r, &all)), Some("3".into()));
+        assert_eq!(path(p.give(1, &c, &all)), Some("2".into()));
+        assert!(p.sure("1") && p.sure("3"));
+        // with the left one unplugged, the right one stays the right one
+        assert_eq!(path(p.give(0, &l, &[&three, &two])), None);
+        assert_eq!(path(p.give(2, &r, &[&three, &two])), Some("3".into()));
+        // it comes back on another USB port
+        assert_eq!(path(p.give(0, &l, &[&three, &two, &five])), Some("5".into()));
+        assert_eq!(path(p.give(2, &r, &[&three, &two, &five])), Some("3".into()));
+        assert!(p.sure("5") && !p.sure("1"));
+        // and the centre one too
+        let moved = of("9", AMPCD);
+        assert_eq!(path(p.give(1, &c, &[&three, &moved, &five])), Some("9".into()));
+        // one that's chosen by its place in the list doesn't take another's either
+        let by_index = Pick::from_cfg(&json!({ "index": 0 }), 3);
+        assert_eq!(path(p.give(3, &by_index, &[&three, &moved, &five])), None);
+    }
+
+    #[test]
+    fn mfds_of_two_makes_each_get_their_own() {
+        let of = |path: &str, pid| hid::Info { vid: MOZA, pid, ..info(path) };
+        let (ours, left, centre, right) = (info("9"), of("1", DDI), of("2", AMPCD), of("3", DDI));
+        let all = [&ours, &left, &centre, &right];
+        let present: Vec<_> = in_order(&all, None).into_iter().map(|(c, r)| (c.vid, r.unwrap())).collect();
+        let roles = free_roles(&present, &[]);
+        assert_eq!(roles, [(Some(WINCTRL), "C"), (None, "L"), (Some(MOZA), "C"), (None, "R")]);
+        let mut p = Pairing { sides: None, used: BTreeMap::new() };
+        let mut got = Vec::new();
+        for (n, (make, role)) in roles.iter().enumerate() {
+            let cfg = json!({ "role": role, "make": make.map(make_name) });
+            got.push(p.give(n, &Pick::from_cfg(&cfg, n), &all).unwrap().0.path.clone());
+        }
+        assert_eq!(got, ["9", "1", "2", "3"]);
+        // an MFD that already has a role keeps it, and one make's MFDs are given out as before
+        assert_eq!(free_roles(&present, &[(None, "C")]), [(None, "L"), (Some(MOZA), "C"), (None, "R")]);
+        assert_eq!(free_roles(&[(WINCTRL, "C")], &[]), [(None, "C"), (None, "L"), (None, "R")]);
+        assert_eq!(free_roles(&[(WINCTRL, "L"), (WINCTRL, "R")], &[(None, "R")]), [(None, "L"), (None, "C")]);
     }
 
     #[test]
@@ -543,7 +719,9 @@ mod tests {
             info(r"\?\hid#vid_4098&pid_bee0#8&3"),
         );
         let all = vec![&a, &b, &c];
-        let pick = |cfg: serde_json::Value, station| Pick::from_cfg(&cfg, station).choose(&all).map(|i| i.path.clone());
+        let pick = |cfg: serde_json::Value, station| {
+            Pick::from_cfg(&cfg, station).choose(&all, None, &[]).map(|i| i.0.path.clone())
+        };
         // by path order, whatever order Windows lists them in
         assert_eq!(pick(json!({}), 0), Some(b.path.clone()));
         assert_eq!(pick(json!({}), 1), Some(a.path.clone()));
@@ -584,7 +762,8 @@ mod family_tests {
         assert!(!is_mfd(&json!({"vid": "1234", "pid": "0001"}), WINCTRL, 0xBEE1));
         let (r, c, l) = (info(0xBEE2, "a"), info(0xBEE0, "b"), info(0xBEE1, "c"));
         let all = vec![&r, &c, &l];
-        let pick = |cfg: serde_json::Value, station| Pick::from_cfg(&cfg, station).choose(&all).map(|i| i.pid);
+        let pick =
+            |cfg: serde_json::Value, station| Pick::from_cfg(&cfg, station).choose(&all, None, &[]).map(|i| i.0.pid);
         assert_eq!(pick(json!({}), 0), Some(0xBEE1));
         assert_eq!(pick(json!({}), 1), Some(0xBEE0));
         assert_eq!(pick(json!({}), 2), Some(0xBEE2));
@@ -592,7 +771,7 @@ mod family_tests {
         assert_eq!(pick(json!({"role": "C"}), 2), Some(0xBEE0));
         // a role that isn't plugged in waits instead of taking another MFD
         let only_c = vec![&c];
-        assert_eq!(Pick::from_cfg(&json!({"role": "L"}), 0).choose(&only_c).map(|i| i.pid), None);
+        assert_eq!(Pick::from_cfg(&json!({"role": "L"}), 0).choose(&only_c, None, &[]).map(|i| i.0.pid), None);
         assert!(!Pick::from_cfg(&json!({"role": "L"}), 0).may_use_names());
     }
 }

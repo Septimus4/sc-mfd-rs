@@ -1362,7 +1362,7 @@ impl App {
             return false;
         }
         let act = act.unwrap_or("");
-        !HELD_ACTIONS.contains(&act)
+        !HELD_ACTIONS.contains(&act) || self.given_a_job(act)
     }
 
     fn tray_menu(&self) -> Vec<Item> {
@@ -1900,6 +1900,10 @@ impl App {
                     Req::OpenEditor => self.open_editor(),
                     Req::Quit => self.quit(),
                     Req::FinishMapping => {
+                        // the MFD may have other buttons than the panel was laid out for
+                        if let Some(panel) = self.c.panel_used.clone() {
+                            self.use_panel(&panel);
+                        }
                         self.go_home();
                         self.sync_held();
                     }
@@ -2187,6 +2191,11 @@ impl App {
         self.c.book.as_ref()?.control(act)
     }
 
+    /// Have you given this control another job? Its usual one is then never done.
+    fn given_a_job(&self, act: &str) -> bool {
+        self.c.book.as_ref().is_some_and(|b| b.control(act).is_some())
+    }
+
     fn do_own_job(&mut self, act: &str, job: &Json) {
         match job["does"].as_str().unwrap_or("") {
             "keys" => {
@@ -2301,7 +2310,8 @@ impl App {
         }
         let mapped = self.c.hw.mapped_actions();
         for act in HELD_ACTIONS.iter().filter(|a| mapped.contains(**a)) {
-            if self.c.hw.action_held(act) {
+            // one with a job of its own does it when you use it, not because it's found in that position
+            if self.c.hw.action_held(act) && !self.given_a_job(act) {
                 self.do_action(act, true, true);
             }
         }
@@ -3339,6 +3349,59 @@ mod bench {
         app.handle_input(&HwEvent::Button(20, true));
         assert!(app.c.off_switch);
         app.shutdown();
+    }
+
+    /// A control with a job of its own does it when it's used, never because the MFD connects with it in that position.
+    /// And a finished mapping lays the panel out for the buttons there are now.
+    #[test]
+    fn a_switch_with_its_own_job_waits_to_be_used() {
+        let args = Args { snapshot: Some("test".into()), ..Default::default() };
+        let mut cfg = config::with_defaults(&json!({}));
+        cfg["controls"]["buttons"]["44"] = json!("mode_ngt");
+        let dir = std::env::temp_dir().join(format!("scmfd-own-job-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = panel::Store::new(&dir);
+        let _ = panel::load_settings(&store, true).unwrap();
+        let mut app = App::new(args, cfg, Some(Box::new(crate::keys::Recorder::default())), Some(store));
+        app.start();
+        app.c.cfg["controls"]["mapped"] = json!(true);
+        assert!(app.c.book.is_some());
+        app.goto(PageId::Ship, true);
+        app.c.hw.mfd = Some(crate::hw::Mfd { vid: crate::hw::WINCTRL, pid: 0xBEE0, buttons: 50, ..Default::default() });
+        app.c.hw.hold_for_test(&[44]);
+        // its usual job: the position it's in counts at once
+        assert!(!app.c.night);
+        app.handle_input(&HwEvent::Connected);
+        assert!(app.c.night);
+        // another job: nothing happens until it's used
+        app.c.night = false;
+        app.c.book.as_mut().unwrap().controls = json!({"mode_ngt": {"does": "open", "panel": "panel-2"}});
+        let was = app.c.panel_id.clone();
+        app.goto(PageId::Ship, true);
+        app.handle_input(&HwEvent::Connected);
+        assert_eq!((app.c.panel_id.clone(), app.c.night), (was.clone(), false));
+        // while the MFD is off, the first use only turns it on, as with any button
+        app.c.power = PowerRules::new(true, 1.0, 1.0, 0.0, false, true);
+        assert!(!app.c.power.on);
+        app.handle_input(&HwEvent::Button(43, true));
+        assert_eq!((app.c.power.on, app.c.panel_id.clone()), (true, was));
+        app.handle_input(&HwEvent::Button(43, false));
+        app.handle_input(&HwEvent::Button(43, true));
+        assert_eq!(app.c.panel_id.as_deref(), Some("panel-2"));
+
+        let ship = crate::panel::ready_made("ship").unwrap();
+        app.use_panel(&ship);
+        app.c.panel_used = Some(ship);
+        assert!(app.c.cfg["sc_keys"]["buttons"]["i1"].is_object());
+        let green: serde_json::Map<String, Json> =
+            (1..=20).map(|b| (b.to_string(), json!(format!("osb{b}")))).collect();
+        app.c.cfg["controls"]["buttons"] = Json::Object(green);
+        app.c.req.push(Req::FinishMapping);
+        app.process();
+        assert!(app.c.cfg["sc_keys"]["buttons"]["i1"].is_null());
+        app.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Dimming part of a row gives what dimming the whole screen through a mask does, wherever the boxes overlap.

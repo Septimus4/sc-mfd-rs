@@ -15,6 +15,7 @@
 use crate::hid;
 use crate::moza;
 use crate::util::Json;
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
@@ -37,6 +38,9 @@ const FONT_ORIGIN: (u16, u16) = (52, 20);
 const SCREEN_GAP: Duration = Duration::from_millis(40);
 const LOOK_AGAIN_S: f64 = 3.0;
 const MOZA_AGAIN_S: f64 = 15.0;
+/// a MOZA panel's keys are looked for this often: at first, and after this many times
+const KEYS_AGAIN_S: (f64, f64) = (1.0, 30.0);
+const KEYS_SOON: u32 = 15;
 
 /// The lamps, by SET_LEDX index.
 pub const LED_BACKLIGHT: u8 = 0;
@@ -716,16 +720,38 @@ fn run_moza(
     st: &Arc<(Mutex<St>, Condvar)>,
     tx: &Sender<Event>,
     reading: &Arc<AtomicIsize>,
+    kept: &mut BTreeMap<moza::Kind, moza::Before>,
 ) -> Result<(), String> {
-    let (kind, name) = (cdu.kind, cdu.kind.name());
-    let m = &st.0;
     let port = moza::Port::open(&cdu.port).map_err(|taken| match taken {
         true => "another program is using it. Close MOZA Cockpit",
         false => "its serial port can't be opened",
     })?;
-    let now = crate::util::mono;
-    let mut session = moza::Session::new(now());
+    let mut open_keys = || match moza::keys_of(cdu.kind).as_deref().and_then(hid::Reader::open) {
+        Some(reader) => read_moza_keys(cdu.kind, reader, tx.clone(), reading.clone()),
+        None => false,
+    };
+    talk_to_moza(cdu.kind, &port, &crate::util::mono, &mut open_keys, st, tx, reading, kept)
+}
+
+/// The same, over any wire and clock. `kept` is what to put back on panels that went before that could be done, and
+/// open_keys starts reading the keys, if they're there.
+#[allow(clippy::too_many_arguments)]
+fn talk_to_moza(
+    kind: moza::Kind,
+    port: &dyn moza::Wire,
+    now: &dyn Fn() -> f64,
+    open_keys: &mut dyn FnMut() -> bool,
+    st: &Arc<(Mutex<St>, Condvar)>,
+    tx: &Sender<Event>,
+    reading: &Arc<AtomicIsize>,
+    kept: &mut BTreeMap<moza::Kind, moza::Before>,
+) -> Result<(), String> {
+    let name = kind.name();
+    let m = &st.0;
+    let mut session = moza::Session::new(now(), kept.remove(&kind).unwrap_or_default());
     let mut on = false;
+    let mut put_back = false;
+    let (mut looks, mut looked) = (0, f64::NEG_INFINITY);
     let result = loop {
         let (want, lamps, stop) = {
             let s = m.lock().unwrap();
@@ -746,6 +772,7 @@ fn run_moza(
         if session.stopped(now()) {
             port.write(&session.take());
             log::info!("MCDU: the {name} shows its own pages again");
+            put_back = true;
             break Ok(());
         }
         if let Some(why) = session.failed() {
@@ -753,19 +780,30 @@ fn run_moza(
         }
         if session.ready() && !on {
             on = true;
-            log::info!("MCDU: {name} found, and showing our pages ({})", cdu.port);
+            log::info!("MCDU: {name} found, and showing our pages");
             {
                 let mut s = m.lock().unwrap();
                 s.connected = Some(name.to_string());
                 s.problem = None;
             }
             let _ = tx.send(Event::Attached);
-            match cdu.keys.as_deref().and_then(hid::Reader::open) {
-                Some(reader) => read_moza_keys(kind, reader, tx.clone(), reading.clone()),
-                None => log::warn!("MCDU: the {name}'s keys can't be read"),
+        }
+        // Windows may have its keys only a while after its port, and they may go and come back by themselves
+        let wait = if looks < KEYS_SOON { KEYS_AGAIN_S.0 } else { KEYS_AGAIN_S.1 };
+        if on && !stop && reading.load(Ordering::SeqCst) == 0 && now() - looked >= wait {
+            looked = now();
+            looks += 1;
+            if open_keys() {
+                log::info!("MCDU: the {name}'s keys are read");
+                looks = 0;
+            } else if looks == KEYS_SOON {
+                log::warn!("MCDU: the {name}'s keys can't be read. They're looked for now and then");
             }
         }
     };
+    if !put_back {
+        kept.insert(kind, session.before().clone());
+    }
     if on {
         log::info!("MCDU: {name} disconnected");
         m.lock().unwrap().connected = None;
@@ -779,7 +817,7 @@ fn run_moza(
 }
 
 /// Its keys are a game controller's buttons, read on a thread of their own until they're gone.
-fn read_moza_keys(kind: moza::Kind, mut reader: hid::Reader, tx: Sender<Event>, reading: Arc<AtomicIsize>) {
+fn read_moza_keys(kind: moza::Kind, mut reader: hid::Reader, tx: Sender<Event>, reading: Arc<AtomicIsize>) -> bool {
     let raw = reader.handle as isize;
     reading.store(raw, Ordering::SeqCst);
     std::thread::Builder::new()
@@ -798,7 +836,7 @@ fn read_moza_keys(kind: moza::Kind, mut reader: hid::Reader, tx: Sender<Event>, 
             // nobody may cancel it once it's closed
             let _ = reading.compare_exchange(raw, 0, Ordering::SeqCst, Ordering::SeqCst);
         })
-        .ok();
+        .is_ok()
 }
 
 fn work(st: Arc<(Mutex<St>, Condvar)>, tx: Sender<Event>, reading: Arc<AtomicIsize>) {
@@ -810,6 +848,7 @@ fn work(st: Arc<(Mutex<St>, Condvar)>, tx: Sender<Event>, reading: Arc<AtomicIsi
     let mut looked = f64::NEG_INFINITY;
     // a MOZA panel that couldn't be used is tried again by itself: MOZA Cockpit may have been closed since
     let mut moza_again = f64::INFINITY;
+    let mut kept = BTreeMap::new();
     loop {
         if m.lock().unwrap().stop {
             return;
@@ -824,7 +863,7 @@ fn work(st: Arc<(Mutex<St>, Condvar)>, tx: Sender<Event>, reading: Arc<AtomicIsi
         if found.is_none() && look {
             match moza::find() {
                 Some(cdu) => {
-                    if let Err(why) = run_moza(&cdu, &st, &tx, &reading) {
+                    if let Err(why) = run_moza(&cdu, &st, &tx, &reading, &mut kept) {
                         let mut s = m.lock().unwrap();
                         if s.problem.as_ref() != Some(&why) {
                             log::warn!("MCDU: the {} can't be used: {why}", cdu.kind.name());
@@ -975,6 +1014,69 @@ fn work(st: Arc<(Mutex<St>, Condvar)>, tx: Sender<Event>, reading: Arc<AtomicIsi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::{Cell, RefCell};
+
+    /// A made-up MOZA panel on a clock of its own. `at` is called before each read, and says whether it's still there.
+    struct Made<'a> {
+        panel: RefCell<moza::tests::Panel>,
+        now: &'a Cell<f64>,
+        at: &'a dyn Fn(f64) -> bool,
+    }
+
+    impl moza::Wire for Made<'_> {
+        fn read(&self) -> Option<Vec<u8>> {
+            self.now.set(self.now.get() + 0.01);
+            (self.at)(self.now.get()).then(|| std::mem::take(&mut self.panel.borrow_mut().out))
+        }
+        fn write(&self, bytes: &[u8]) -> bool {
+            self.panel.borrow_mut().feed(bytes);
+            true
+        }
+    }
+
+    /// The panel is unplugged while it has our brightness, and comes back with it: closing still puts its own back.
+    /// Its keys aren't there at first, and are found later.
+    #[test]
+    fn a_moza_panel_gets_its_own_brightness_back_after_being_unplugged() {
+        let lamps = Lamps { backlight: 128, screen: 230, markers: 200, on: vec![] };
+        let st = St { want: Screen::default(), lamps, stop: false, gone: false, connected: None, problem: None };
+        let st = Arc::new((Mutex::new(st), Condvar::new()));
+        let (tx, rx) = channel();
+        let reading = Arc::new(AtomicIsize::new(0));
+        let mut kept = BTreeMap::new();
+        let now = Cell::new(0.0);
+        let clock = || now.get();
+        let kind = moza::Kind::Mb7f;
+
+        let looks = Cell::new(0);
+        let mut later = || {
+            looks.set(looks.get() + 1);
+            if now.get() > 9.0 {
+                reading.store(1, Ordering::SeqCst); // (no real handle)
+            }
+            now.get() > 9.0
+        };
+        let unplugged = |t: f64| t < 12.0;
+        let wire = Made { panel: RefCell::new(moza::tests::Panel::new()), now: &now, at: &unplugged };
+        let own = wire.panel.borrow().screen_level();
+        assert_eq!(talk_to_moza(kind, &wire, &clock, &mut later, &st, &tx, &reading, &mut kept), Ok(()));
+        assert!((4..=6).contains(&looks.get()), "looked for its keys {} times", looks.get());
+        assert_eq!(reading.load(Ordering::SeqCst), 0);
+        assert_ne!(wire.panel.borrow().screen_level(), own);
+        assert!(st.0.lock().unwrap().connected.is_none());
+
+        let closing = |t: f64| {
+            st.0.lock().unwrap().stop = t > 24.0;
+            true
+        };
+        let wire = Made { panel: RefCell::new(wire.panel.into_inner().replugged()), now: &now, at: &closing };
+        let mut never = || false;
+        assert_eq!(talk_to_moza(kind, &wire, &clock, &mut never, &st, &tx, &reading, &mut kept), Ok(()));
+        assert_eq!(wire.panel.borrow().screen_level(), own);
+        assert!(wire.panel.borrow().lights_as_new());
+        assert!(kept.is_empty());
+        assert_eq!(rx.try_iter().filter(|e| matches!(e, Event::Attached)).count(), 2);
+    }
 
     #[test]
     fn key_numbers_round_trip() {
