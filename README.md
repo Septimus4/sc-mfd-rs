@@ -1,4 +1,4 @@
-# SC MFD (Rust)
+# SC MFD
 
 SC MFD turns the WINCTRL CarrierAce MFD into a Star Citizen panel. The MFD's buttons send your keybinds to the game,
 and its screen shows what your ship is doing, from Star Citizen 5.0's own telemetry. It drives other WINCTRL panels
@@ -9,8 +9,7 @@ too, and you set it all up in an editor that runs in your browser.
 *FLY, SHIP and FIGHT. The pictures of the panels on this page are drawn by the app itself, with a made-up ship. They
 aren't photos of an MFD in the game.*
 
-It's a Rust port of [SC MFD](https://github.com/poxin13/sc-mfd) by poxin13, which is written in Python. This one is a
-single `SC-MFD.exe` of under 7 MB, with no runtime to install.
+It's a single `SC-MFD.exe` of under 7 MB, written in Rust, with nothing to install.
 
 ## Panels that follow the flight
 
@@ -48,9 +47,11 @@ You can also arrange a panel yourself from widgets, or start from MIXED, which h
 
 ## Getting it
 
-Download the zip from [Releases](https://github.com/Septimus4/sc-mfd-rs/releases), unzip it into a folder of its own
-and run `SC-MFD.exe`. If there's no release there yet, [build it](#building). Your settings and panels go in a
-`my-setup` folder next to it. The tray menu tells you when there's a newer version.
+Download the zip from the [latest release](https://github.com/Septimus4/sc-mfd-rs/releases/latest), unzip it into a
+folder of its own and run `SC-MFD.exe`. The first time, it walks you through mapping the MFD's buttons. Your settings
+and panels go in a `my-setup` folder next to it. The tray menu tells you when there's a newer version.
+
+The exe isn't signed, so Windows may warn you the first time you run it. You can also [build it yourself](#building).
 
 ### Switching on the telemetry
 
@@ -150,6 +151,5 @@ More in [docs/development.md](docs/development.md).
 
 GNU General Public License, version 3 or later (`GPL-3.0-or-later`). See `LICENSE`.
 
-This started as a port of poxin13's SC MFD, which is under the MIT License (© 2026 poxin13). That license allows
-relicensing a derived work, and its notice is kept in `THIRD-PARTY-NOTICES.md`, along with the licenses of the Rust
-crates the exe is built from.
+Parts of it come from other projects. Their notices are in `THIRD-PARTY-NOTICES.md`, along with the licenses of the
+Rust crates the exe is built from.

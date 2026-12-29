@@ -10,7 +10,8 @@ use std::sync::{Arc, Condvar, Mutex, RwLock};
 pub const FORMAT: i64 = 1;
 pub const BUNDLED: &str = include_str!("../assets/ships.json");
 pub const CACHE_NAME: &str = "ships_cache.json";
-pub const URL: &str = "https://raw.githubusercontent.com/poxin13/sc-mfd/main/scmfd/ships.json";
+/// The bundled copy as it is on the main branch now, so updating that file updates everyone's list.
+pub const URL: &str = "https://raw.githubusercontent.com/Septimus4/sc-mfd-rs/main/assets/ships.json";
 const USER_AGENT: &str = "scmfd-ships/1.0";
 const MAX_BYTES: usize = 1024 * 1024;
 const MIN_SHIPS: usize = 50;

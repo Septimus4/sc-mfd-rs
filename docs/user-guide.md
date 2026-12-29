@@ -405,8 +405,7 @@ Everything is in a `my-setup` folder next to `SC-MFD.exe` (set `SCMFD_DATA` to k
 | `scmfd.log` | the app's log (`scmfd-window.log` with `--window`); `editor.log` the editor's |
 | `mfd2/`, `mfd3/`... | MFD 2 and up: the same files, for that MFD |
 
-The folder layout and file formats are the same as the original Python app's, so an existing `my-setup` carries
-over. The editor's Panels tab saves a backup of your whole setup in one file, and restores one.
+A `my-setup` folder from an older version carries over. The editor's Panels tab saves a backup of your whole setup in one file, and restores one.
 
 ## When something doesn't work
 
