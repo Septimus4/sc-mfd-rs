@@ -145,6 +145,9 @@ To pair them differently, run `SC-MFD.exe --list` and set it in that MFD's own `
 "display": { "monitor": "\\\\.\\DISPLAY4" }    (best left at "auto": Windows renumbers screens when they're replugged)
 ```
 
+With both CarrierAce MFDs and an FMP18, two can have the same role. Add `"make": "WINCTRL"` or `"make": "MOZA"` next to
+it to say which one is meant. The app does that itself the first time it gives them their roles.
+
 ### What each MFD shows first
 
 A new MFD gets a **focus** that picks its first panels (on the 1/2/3 switch):
@@ -339,8 +342,8 @@ with `SC-MFD.exe -v`: it lists every button by its number.
 Its left and right DDI and its AMPCD each work as an MFD, with FLY, SHIP and FIGHT, your keybinds and the editor. Set
 `"mfds": { "count": 3 }` for all three (see [Several MFDs](#several-mfds)): MFD 1 is the left DDI, MFD 2 the AMPCD and
 MFD 3 the right DDI. Windows can't tell the two DDIs apart, so if they come out the wrong way round, swap `"role": "L"`
-and `"R"` in MFD 1's and MFD 3's `config.json`. In Windows' display settings, put the three 800x800 screens side by side
-in the same order.
+and `"R"` in MFD 1's and MFD 3's `config.json`. If only one is plugged in, it counts as the left one until the other
+is there too. In Windows' display settings, put the three 800x800 screens side by side in the same order.
 
 The app already has a number for every button, from another user's setup. If a button does the wrong thing, choose MAP in
 MENU, or start the app once with `SC-MFD.exe --map`: it then asks for each button and knob in turn. If the labels don't
@@ -387,7 +390,8 @@ the editor and in `config.json`:
 Its lamps: FAIL as on the MCDU, MSG with a waypoint set, EXEC during a quantum jump.
 
 These panels keep their brightness when they're switched off, so the app notes what it was and puts it back when it
-closes, along with the panel's own pages. If the app is ended by force, set the brightness again in MOZA Cockpit.
+closes, along with the panel's own pages, even if the panel was unplugged in between. If the app is ended by force, set the
+brightness again in MOZA Cockpit.
 
 ## Star Citizen telemetry
 

@@ -128,34 +128,36 @@ fn give_roles(setups: &mut [(usize, panel::Store, Json)]) {
     let chosen =
         |d: &Json| ["path", "role", "index"].iter().any(|k| !d[*k].is_null() && d[*k] != serde_json::json!(""));
     let family = |d: &Json| hw::is_mfd(d, hw::WINCTRL, hw::MFD_FAMILY[0].0);
-    let taken: Vec<&'static str> =
-        setups.iter().filter_map(|(_, _, c)| c["device"]["role"].as_str().and_then(hw::parse_role)).collect();
+    let make = |d: &Json| d["make"].as_str().and_then(hw::parse_make);
+    let taken: Vec<(Option<u16>, &'static str)> = setups
+        .iter()
+        .filter_map(|(_, _, c)| Some((make(&c["device"]), c["device"]["role"].as_str().and_then(hw::parse_role)?)))
+        .collect();
     let Some(device) = setups.iter().map(|(_, _, c)| c["device"].clone()).find(|d| family(d)) else { return };
-    let mut pool: Vec<&'static str> = hw::mfd_controllers(&device).iter().filter_map(|(_, r)| *r).collect();
-    pool.extend(hw::MFD_FAMILY.iter().map(|(_, r)| *r));
-    let mut pool = pool
-        .into_iter()
-        .filter(|r| !taken.contains(r))
-        .fold(Vec::new(), |mut v, r| {
-            if !v.contains(&r) {
-                v.push(r);
-            }
-            v
-        })
-        .into_iter();
+    let present: Vec<(u16, &'static str)> =
+        hw::mfd_controllers(&device).iter().filter_map(|(c, r)| Some((c.vid, (*r)?))).collect();
+    let mut pool = hw::free_roles(&present, &taken).into_iter();
     for (n, store, cfg) in setups.iter_mut() {
         if !family(&cfg["device"]) || chosen(&cfg["device"]) {
             continue;
         }
-        let Some(role) = pool.next() else { break };
+        let Some((make, role)) = pool.next() else { break };
+        // the make too, if there's an MFD of another make with that role
+        let make = make.map(hw::make_name);
         cfg["device"]["role"] = Json::String(role.into());
-        // only that one setting is added to the file, which is otherwise left as it is
+        if let Some(make) = make {
+            cfg["device"]["make"] = Json::String(make.into());
+        }
+        // only that is added to the file, which is otherwise left as it is
         let path = store.folder.join("config.json");
         let mut user = util::read_json(&path).filter(|v| v.is_object()).unwrap_or_else(util::obj);
         if !user["device"].is_object() {
             user["device"] = util::obj();
         }
         user["device"]["role"] = Json::String(role.into());
+        if let Some(make) = make {
+            user["device"]["make"] = Json::String(make.into());
+        }
         match util::write_json(&path, &user) {
             Ok(()) => log::info!("MFD {} is the {role} one (saved in its config.json)", *n + 1),
             Err(e) => log::warn!("MFD {} is the {role} one, but that couldn't be saved: {e}", *n + 1),

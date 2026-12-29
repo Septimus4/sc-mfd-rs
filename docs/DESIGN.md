@@ -245,7 +245,7 @@ So v0.2 pairs them **by role**, with overrides:
 
 | | Automatic | Override (in that station's config.json) |
 |---|---|---|
-| Buttons | by role: L, C, R. On first start each MFD is given one (connected ones first) and it's saved as `device.role` | `device.role` (`L`/`C`/`R`), `device.index` (0-based) or `device.path` (exact) |
+| Buttons | by role: L, C, R. On first start each MFD is given one (connected ones first) and it's saved as `device.role` | `device.role` (`L`/`C`/`R`, with `device.make` if two makes have it), `device.index` (0-based) or `device.path` (exact) |
 | Screen | the Nth 768×1024 secondary monitor, left to right, then top to bottom | `display.monitor`: a device name like `\\.\DISPLAY3`, or an index |
 | Button lights | the same HID device as the buttons | (follows the buttons) |
 
